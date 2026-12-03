@@ -5,6 +5,7 @@ import { Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { ACCOUNTS, Account, Post, Snapshot, addDays, fmt, followerSeries, weekRange } from "@/lib/social";
 import { useAuth } from "@/lib/AuthContext";
 import AccountIcon, { BrandLogo } from "@/components/AccountIcon";
+import { followersWeek, useLinkedInStats } from "@/lib/linkedin";
 
 function Delta({ v }: { v: number | null }) {
   if (v === null) return <span className="delta flat"><Minus /> sin datos</span>;
@@ -45,9 +46,12 @@ export default function AccountsWeek({ week, snapshots, accounts = ACCOUNTS, onU
   const dcTotal = dc.joins.filter((d) => d <= end).length;
   const dcNew = dc.joins.filter((d) => d >= week && d <= end).length;
   const redes = ["youtube", "tiktok", "instagram"];
+  // LinkedIn de Millán: seguidores del perfil (n8n + Apify, 3 veces al día)
+  const lin = useLinkedInStats();
+  const liw = followersWeek(lin, week);
 
   return (
-    <div className="grid-4" style={{ marginBottom: "1.5rem" }}>
+    <div className="grid-4 grid-accounts" style={{ marginBottom: "1.5rem" }}>
       {accounts.map((a) => {
         const s = series[a.id];
         const now = s[li], before = li > 0 ? s[li - 1] : null;
@@ -74,6 +78,17 @@ export default function AccountsWeek({ week, snapshots, accounts = ACCOUNTS, onU
           {dc.status === "ok" ? fmt(dcTotal) : dc.status === "cargando" ? "…" : "—"}
         </div>
         <div className="kpi-sub"><Delta v={dc.status === "ok" ? dcNew : null} /> nuevos esta semana</div>
+      </div>
+
+      <div className="card acc-card" title="Abrir el detalle de LinkedIn en una pestaña nueva" onClick={() => window.open("/red?p=linkedin", "_blank")}>
+        <div className="flex items-center gap-3" style={{ marginBottom: "1.25rem" }}>
+          <BrandLogo platform="linkedin" size={40} />
+          <div><b style={{ fontSize: "0.9375rem" }}>LinkedIn</b><div className="section-sub">Millán <span className="acc-open">· ver detalle ↗</span></div></div>
+        </div>
+        <div className="kpi-value" style={{ fontSize: "1.875rem", marginBottom: 6 }} title="Seguidores del perfil de LinkedIn (se leen solos 3 veces al día)">
+          {lin === null ? "…" : liw.now === null ? "—" : fmt(liw.now)}
+        </div>
+        <div className="kpi-sub"><Delta v={liw.delta} /> esta semana</div>
       </div>
     </div>
   );

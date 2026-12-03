@@ -38,6 +38,14 @@ export function BrandLogo({ platform, size = 36 }: { platform: string; size?: nu
       </svg>
     );
   }
+  if (platform === "linkedin") return (
+    <svg width={size} height={size} viewBox="0 0 40 40" aria-label="LinkedIn" className="brand-logo">
+      <rect width="40" height="40" rx={r * 40 / size} fill="#0A66C2" />
+      <rect x="9.2" y="16" width="5" height="15" fill="#fff" />
+      <circle cx="11.7" cy="10.9" r="2.9" fill="#fff" />
+      <path d="M17.6 16h4.8v2.1c.7-1.3 2.4-2.5 4.9-2.5 5.1 0 6.1 3.3 6.1 7.7V31h-5v-6.8c0-1.6 0-3.8-2.3-3.8s-2.7 1.8-2.7 3.7V31h-4.8z" fill="#fff" />
+    </svg>
+  );
   if (platform === "discord") return (
     <svg width={size} height={size} viewBox="0 0 40 40" aria-label="Discord" className="brand-logo">
       <rect width="40" height="40" rx={r * 40 / size} fill="#5865F2" />

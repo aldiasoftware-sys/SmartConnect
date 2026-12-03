@@ -1784,6 +1784,12 @@ button.mx-pill:hover { filter: brightness(0.96); }
   --rd-glow: radial-gradient(closest-side at 30% 40%, rgba(37,244,238,.28), transparent), radial-gradient(closest-side at 70% 60%, rgba(254,44,85,.3), transparent); }
 .rd-ig { --rd-bg: #fafafa; --rd-card: #fff; --rd-card2: #f5f5f7; --ink: #111; --text-secondary: #5f6368; --text-muted: #8e8e8e; --bg-card: #fff; --bg-surface: #eee; --rd-line: rgba(0,0,0,.07);
   --rd-glow: radial-gradient(closest-side at 30% 50%, rgba(247,119,55,.35), transparent), radial-gradient(closest-side at 70% 40%, rgba(193,53,132,.3), transparent), radial-gradient(closest-side at 50% 80%, rgba(91,81,216,.25), transparent); }
+/* LinkedIn: claro, como el feed de LinkedIn, con el azul de la marca */
+.rd-lk { --rd-bg: #f4f2ee; --rd-card: #fff; --rd-card2: #f8f8f7; --ink: #191919; --text-secondary: #5e5e5e; --text-muted: #8c8c8c; --bg-card: #fff; --bg-surface: #ebebeb; --rd-line: rgba(0,0,0,.08);
+  --rd-glow: radial-gradient(closest-side at 35% 45%, rgba(10,102,194,.28), transparent), radial-gradient(closest-side at 70% 55%, rgba(112,181,249,.25), transparent); }
+.rd-li-post { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+/* Calendario: las cuentas (3 redes + Discord + LinkedIn) en una fila de cinco en pantallas anchas */
+@media (min-width: 1181px) { .grid-4.grid-accounts { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .rd-yt .ch-grid, .rd-tt .ch-grid { stroke: rgba(255,255,255,.07); }
 .rd-yt .ch-base, .rd-tt .ch-base { stroke: rgba(255,255,255,.18); }
 .rd-yt .ch-cross, .rd-tt .ch-cross { stroke: #fff; }

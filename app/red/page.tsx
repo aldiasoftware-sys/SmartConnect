@@ -4,8 +4,10 @@
 // YouTube: datos reales del canal (app_settings «youtube_stats», que sube el PC cada 30 min con aldia-youtube) y contador en
 // directo con la clave pública de «youtube_live». Instagram: «instagram_stats». TikTok: «tiktok_stats» (tiktok.py del Mac de Guille cada 30 min:
 // API oficial si está conectada; si no, el perfil público con Chrome sin ventana).
+// LinkedIn (Millán): «linkedin_stats», que guarda /api/linkedin/stats con lo que lee n8n del perfil público con Apify (9:00, 14:00 y 20:00).
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, Eye, Flame, Heart, MessageCircle, Minus, Play, Radio, Repeat2, Target, Trophy, UserPlus, Users } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, Eye, Flame, Heart, MessageCircle, Minus, Play, Radio, Repeat2, Target, ThumbsUp, Trophy, UserPlus, Users } from "lucide-react";
+import { LI_PROFILE, interacciones, useLinkedInStats } from "@/lib/linkedin";
 import { supabase } from "@/lib/supabase";
 import { useSocial } from "@/lib/SocialContext";
 import { ACCOUNTS, TARGETS, addDays, fmt, isPublished, shortDate, today, weekStart } from "@/lib/social";
@@ -13,12 +15,15 @@ import { BrandLogo } from "@/components/AccountIcon";
 import { groupKits, listAll, signedUrl } from "@/lib/files";
 import { AreaChart, ColumnChart, CountUp, Ring, Sparkline } from "@/components/charts";
 
-type P = "youtube" | "tiktok" | "instagram";
+type P = "youtube" | "tiktok" | "instagram" | "linkedin";
 const THEME: Record<P, { name: string; handle: string; accent: string; accent2: string; cls: string; unit: string }> = {
   youtube: { name: "YouTube", handle: "Shorts · ALDIA", accent: "#FF0033", accent2: "#FF6B6B", cls: "rd-yt", unit: "suscriptores" },
   tiktok: { name: "TikTok", handle: "@aldiaproject", accent: "#FE2C55", accent2: "#25F4EE", cls: "rd-tt", unit: "seguidores" },
   instagram: { name: "Instagram", handle: "@aldiaproject", accent: "#E1306C", accent2: "#F77737", cls: "rd-ig", unit: "seguidores" },
+  linkedin: { name: "LinkedIn", handle: "Millán · perfil personal", accent: "#0A66C2", accent2: "#70B5F9", cls: "rd-lk", unit: "seguidores" },
 };
+/** LinkedIn publica un post al día (el flujo de n8n «LinkedIn · post diario con IA») */
+const LI_TARGET = 7;
 const RANGES = [{ id: 7, l: "7D" }, { id: 30, l: "1M" }, { id: 90, l: "3M" }, { id: 3650, l: "Todo" }];
 
 type YTVideo = { id: string; titulo: string; publicado?: string; programado?: string | null; privacidad: string; miniatura?: string; vistas: number; likes: number; comentarios: number; duracion?: string };
@@ -73,6 +78,8 @@ export default function RedPage() {
   const [flash, setFlash] = useState<string>("");
   const [igs, setIgs] = useState<IGStats | null>(null);
   const [tts, setTts] = useState<TTStats | null>(null);
+  const liAll = useLinkedInStats();
+  const lis = p === "linkedin" ? liAll : null;
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [badImg, setBadImg] = useState<Record<string, true>>({});
 
@@ -172,9 +179,23 @@ export default function RedPage() {
     }
     if (p === "instagram" && igs) return Object.entries(igs.historial || {}).filter(([d]) => d >= from).map(([d, v]) => ({ d, v: v.seguidores }));
     if (p === "tiktok" && tts) return Object.entries(tts.historial || {}).filter(([d]) => d >= from).map(([d, v]) => ({ d, v: v.seguidores }));
+    if (p === "linkedin") return Object.entries(lis?.historial || {}).filter(([d, v]) => d >= from && v.seguidores != null).sort(([a], [b]) => a.localeCompare(b)).map(([d, v]) => ({ d, v: v.seguidores! }));
     return snapshots.filter((s) => s.account === acc?.id && s.week_start >= weekStart(new Date(from))).sort((a, b) => a.week_start.localeCompare(b.week_start)).map((s) => ({ d: s.week_start, v: s.followers }));
-  }, [p, yt, igs, tts, now, snapshots, acc, from, t0]);
-  const cur = p === "youtube" ? (now?.subs ?? yt?.canal.suscriptores ?? null) : p === "instagram" && igs ? igs.cuenta.seguidores : p === "tiktok" && tts ? tts.cuenta.seguidores : (followers[followers.length - 1]?.v ?? null);
+  }, [p, yt, igs, tts, lis, now, snapshots, acc, from, t0]);
+  const cur = p === "youtube" ? (now?.subs ?? yt?.canal.suscriptores ?? null) : p === "instagram" && igs ? igs.cuenta.seguidores : p === "tiktok" && tts ? tts.cuenta.seguidores
+    : p === "linkedin" ? (lis?.cuenta?.seguidores ?? null) : (followers[followers.length - 1]?.v ?? null);
+  // LinkedIn: posts propios (sin los compartidos de otros), mejor post, interacciones por semana y racha
+  const liPosts = (lis?.posts || []).filter((x) => !x.repost).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  const liBest = [...liPosts].sort((a, b) => interacciones(b) - interacciones(a))[0];
+  const liSum = (k: "reacciones" | "comentarios" | "compartidos") => liPosts.reduce((a, x) => a + (x[k] || 0), 0);
+  const liDay = (x: { fecha?: string }) => (x.fecha ? new Date(x.fecha).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }) : "");
+  const liWeek = (w: string) => liPosts.filter((x) => liDay(x) >= w && liDay(x) <= addDays(w, 6));
+  const liThis = liWeek(weekStart()), liPrev = liWeek(addDays(weekStart(), -7));
+  const liInterWeek = (xs: typeof liPosts) => xs.reduce((a, x) => a + interacciones(x), 0);
+  let liStreak = 0; for (let d = t0; liPosts.some((x) => liDay(x) === d); d = addDays(d, -1)) liStreak++;
+  if (!liStreak) for (let d = addDays(t0, -1); liPosts.some((x) => liDay(x) === d); d = addDays(d, -1)) liStreak++;   // hoy aún no ha salido: cuenta hasta ayer
+  const liRate = lis?.cuenta?.seguidores && liPosts.length ? (liInterWeek(liPosts) / liPosts.length / lis.cuenta.seguidores) * 100 : null;
+  const liChron = [...liPosts].filter((x) => liDay(x) >= from).reverse();
   // Instagram: días y Reels
   const igDias = (igs?.dias || []).filter((d) => d.day >= from);
   const igSum = (k: "reach" | "views" | "accounts_engaged" | "total_interactions") => igDias.reduce((a, d) => a + Number(d[k] || 0), 0);
@@ -220,7 +241,7 @@ export default function RedPage() {
           <BrandLogo platform={p} size={52} />
           <div>
             <h1>{T.name}</h1>
-            <span>{p === "youtube" && yt ? yt.canal.nombre : p === "instagram" && igs ? `@${igs.cuenta.usuario}` : p === "tiktok" && tts ? `@${tts.cuenta.usuario}` : T.handle}</span>
+            <span>{p === "youtube" && yt ? yt.canal.nombre : p === "instagram" && igs ? `@${igs.cuenta.usuario}` : p === "tiktok" && tts ? `@${tts.cuenta.usuario}` : p === "linkedin" && lis?.cuenta?.nombre ? lis.cuenta.nombre : T.handle}</span>
           </div>
         </div>
         <div className="rd-head-r">
@@ -229,6 +250,7 @@ export default function RedPage() {
             : <span className="rd-live off"><Clock /> Datos del PC {yt ? ago(yt.actualizado) : "—"}</span>)}
           {p === "instagram" && <span className="rd-live off"><Clock /> Datos del PC {igs ? ago(igs.actualizado) : "—"}</span>}
           {p === "tiktok" && <span className="rd-live off" title={tts?.aviso || tts?.fuente || ""}><Clock /> {tts?.fuente === "API oficial" ? "API de TikTok" : "Perfil público"} {tts ? ago(tts.actualizado) : "—"}</span>}
+          {p === "linkedin" && <span className="rd-live off" title="Perfil público leído con Apify a las 9:00, 14:00 y 20:00"><Clock /> Perfil público {lis ? ago(lis.actualizado) : "—"}</span>}
           <div className="rd-tabs">
             {(Object.keys(THEME) as P[]).map((k) => (
               <a key={k} href={`/red?p=${k}`} className={k === p ? "on" : ""} onClick={(e) => { e.preventDefault(); history.replaceState(null, "", `/red?p=${k}`); setP(k); }}>
@@ -254,14 +276,23 @@ export default function RedPage() {
         <div className="rd-chart">
           {followers.length >= 2
             ? <AreaChart labels={followers.map((f) => dayLbl(f.d))} series={[{ id: "f", label: T.unit, color: T.accent, values: followers.map((f) => f.v) }]} height={260} />
-            : <div className="rd-empty"><span>La curva se dibuja sola en cuanto haya dos días de datos.</span><small>{p === "tiktok" ? "El Mac de Guille los apunta solo cada 30 min." : "El PC los apunta solo cada 10 min."}</small></div>}
+            : <div className="rd-empty"><span>La curva se dibuja sola en cuanto haya dos días de datos.</span><small>{p === "tiktok" ? "El Mac de Guille los apunta solo cada 30 min." : p === "linkedin" ? "n8n los lee solos a las 9:00, 14:00 y 20:00." : "El PC los apunta solo cada 10 min."}</small></div>}
         </div>
       </section>
 
       {flash && <div className="rd-toast"><UserPlus /> {flash}</div>}
 
       {/* indicadores */}
-      {p === "youtube" ? (
+      {p === "linkedin" ? (
+        <section className="rd-tiles">
+          <Tile icon={Heart} label="Interacciones esta semana" value={<CountUp value={liInterWeek(liThis)} />} sub={<Change now={liInterWeek(liThis)} before={liInterWeek(liPrev)} />} color={T.accent} />
+          <Tile icon={ThumbsUp} label="Reacciones" value={<CountUp value={liSum("reacciones")} />} sub={`en ${liPosts.length} posts`} spark={liChron.map((x) => x.reacciones)} color={T.accent} />
+          <Tile icon={MessageCircle} label="Comentarios" value={<CountUp value={liSum("comentarios")} />} sub={`${fmt(liSum("compartidos"))} compartidos`} spark={liChron.map((x) => x.comentarios)} color={T.accent2} />
+          <Tile icon={Target} label="Media por post" value={liPosts.length ? (liInterWeek(liPosts) / liPosts.length).toFixed(1).replace(".", ",") : "—"} sub={liRate === null ? "interacciones" : `${liRate.toFixed(2).replace(".", ",")} % de tus seguidores`} color={T.accent} />
+          <Tile icon={CalendarClock} label="Esta semana" value={<>{liThis.length}<small>/{LI_TARGET}</small></>} sub="posts publicados" color={T.accent} />
+          <Tile icon={Flame} label="Racha" value={<>{liStreak}<small> días</small></>} sub={`${fmt(lis?.cuenta?.conexiones || 0)} conexiones`} color={T.accent2} />
+        </section>
+      ) : p === "youtube" ? (
         <section className="rd-tiles">
           <Tile icon={Eye} label="Visualizaciones" value={<CountUp value={totalViews} />} sub={`${fmt(sum("views"))} en el periodo`} spark={dias.map((d) => d.views)} color={T.accent} />
           <Tile icon={Clock} label="Minutos vistos" value={<CountUp value={sum("estimatedMinutesWatched")} />} sub="en el periodo" spark={dias.map((d) => d.estimatedMinutesWatched)} color={T.accent} />
@@ -297,7 +328,51 @@ export default function RedPage() {
         </section>
       )}
 
-      <div className="rd-grid">
+      {p === "linkedin" && (
+        <>
+          <div className="rd-grid">
+            <section className="rd-card">
+              <h3>Interacciones de cada post</h3>
+              <p className="rd-muted">Reacciones, comentarios y compartidos de cada post, por fecha de publicación. LinkedIn no da las impresiones gratis.</p>
+              {liChron.length
+                ? <ColumnChart data={liChron.map((x) => ({ key: x.id, label: dayLbl(liDay(x)), value: interacciones(x), tip: `${(x.texto || "").slice(0, 60)} · ${x.reacciones} reacciones · ${x.comentarios} comentarios` }))} highlight={liBest?.id} color={T.accent} height={220} />
+                : <div className="rd-empty sm"><span>Todavía no hay posts en este periodo.</span></div>}
+            </section>
+            <section className="rd-card">
+              <h3>Últimos posts</h3>
+              <div className="rd-list">
+                {liPosts.slice(0, 6).map((x) => (
+                  <a key={x.id} className="rd-li" href={x.url} target="_blank" rel="noreferrer">
+                    {x.imagen && !badImg[x.id] ? <img src={x.imagen} alt="" referrerPolicy="no-referrer" onError={() => setBadImg((b) => ({ ...b, [x.id]: true }))} /> : <BrandLogo platform="linkedin" size={34} />}
+                    <div className="mx-grow"><b className="mx-trunc">{(x.texto || "Post").split("\n")[0]}</b><small>{x.fecha ? ago(x.fecha) : ""} · {fmt(interacciones(x))} interacciones</small></div>
+                  </a>
+                ))}
+                {!liPosts.length && <p className="rd-muted">{lis ? "Todavía no hay posts." : "Esperando la primera lectura de n8n."}</p>}
+              </div>
+            </section>
+          </div>
+
+          <section className="rd-card">
+            <div className="flex items-center justify-between"><h3>Rendimiento de cada post</h3>{liBest && interacciones(liBest) > 0 && <span className="rd-badge"><Trophy /> Ganador: {(liBest.texto || "").split("\n")[0].slice(0, 40)}</span>}</div>
+            <div className="rd-table">
+              <div className="rd-tr rd-th"><span>Post</span><span>Reacciones</span><span>Coment.</span><span>Compart.</span><span>Total</span><span /></div>
+              {liPosts.map((x) => (
+                <a key={x.id} className="rd-tr" href={x.url} target="_blank" rel="noreferrer">
+                  <span className="rd-vid">{x.imagen && !badImg[x.id] ? <img src={x.imagen} alt="" referrerPolicy="no-referrer" onError={() => setBadImg((b) => ({ ...b, [x.id]: true }))} /> : null}<span><b className="rd-li-post">{x.texto || "Post"}</b><small>{x.fecha ? `${shortDate(liDay(x))} · ${ago(x.fecha)}` : ""}</small></span></span>
+                  <span className="rd-num"><ThumbsUp /> {fmt(x.reacciones)}</span>
+                  <span className="rd-num"><MessageCircle /> {fmt(x.comentarios)}</span>
+                  <span className="rd-num"><Repeat2 /> {fmt(x.compartidos)}</span>
+                  <span className="rd-num">{fmt(interacciones(x))}</span>
+                  <span>{x.id === liBest?.id && interacciones(x) > 0 ? <em className="rd-win">top</em> : null}</span>
+                </a>
+              ))}
+              {!liPosts.length && <p className="rd-muted" style={{ padding: "1rem" }}>{lis ? "Todavía no hay posts." : <>Esperando la primera lectura de n8n. Perfil: <a href={LI_PROFILE} target="_blank" rel="noreferrer">{LI_PROFILE}</a></>}</p>}
+            </div>
+          </section>
+        </>
+      )}
+
+      {p !== "linkedin" && <div className="rd-grid">
         <section className="rd-card">
           <h3>{p === "youtube" ? "Visualizaciones por día" : p === "instagram" && igDias.length ? "Alcance por día" : p === "tiktok" && ttDias.length ? "Visualizaciones por día" : p === "tiktok" && ttPorVideo.length ? "Visualizaciones de cada vídeo" : "Publicado por semana"}</h3>
           <p className="rd-muted">{p === "youtube" ? "Vistas casi en directo (cada 10 min); minutos y me gusta llegan con 1-2 días de retraso." : p === "instagram" && igDias.length ? "Cuentas alcanzadas cada día (Instagram)." : p === "tiktok" && ttDias.length ? "Vistas nuevas cada día (suma de todos los vídeos)." : p === "tiktok" && ttPorVideo.length ? "Por fecha de publicación. Desde mañana, vistas nuevas de cada día." : `Objetivo: ${target} a la semana.`}</p>
@@ -323,7 +398,7 @@ export default function RedPage() {
             {(p === "youtube" ? programados : thisWeek).length === 0 && <p className="rd-muted">Nada programado.</p>}
           </div>
         </section>
-      </div>
+      </div>}
 
       {p === "instagram" && igs && (
         <section className="rd-card">
