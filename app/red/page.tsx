@@ -290,7 +290,7 @@ export default function RedPage() {
           <Tile icon={MessageCircle} label="Comentarios" value={<CountUp value={liSum("comentarios")} />} sub={`${fmt(liSum("compartidos"))} compartidos`} spark={liChron.map((x) => x.comentarios)} color={T.accent2} />
           <Tile icon={Target} label="Media por post" value={liPosts.length ? (liInterWeek(liPosts) / liPosts.length).toFixed(1).replace(".", ",") : "—"} sub={liRate === null ? "interacciones" : `${liRate.toFixed(2).replace(".", ",")} % de tus seguidores`} color={T.accent} />
           <Tile icon={CalendarClock} label="Esta semana" value={<>{liThis.length}<small>/{LI_TARGET}</small></>} sub="posts publicados" color={T.accent} />
-          <Tile icon={Flame} label="Racha" value={<>{liStreak}<small> días</small></>} sub={`${fmt(lis?.cuenta?.conexiones || 0)} conexiones`} color={T.accent2} />
+          <Tile icon={Flame} label="Racha" value={<>{liStreak}<small> {liStreak === 1 ? "día" : "días"}</small></>} sub={`${fmt(lis?.cuenta?.conexiones || 0)} conexiones`} color={T.accent2} />
         </section>
       ) : p === "youtube" ? (
         <section className="rd-tiles">

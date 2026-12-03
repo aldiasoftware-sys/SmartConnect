@@ -40,6 +40,8 @@ export function followersOn(li: LIStats, day: string): number | null {
 export function followersWeek(li: LIStats | null, week: string) {
   if (!li) return { now: null as number | null, delta: null as number | null };
   const now = followersOn(li, addDays(week, 6));
-  const before = followersOn(li, addDays(week, -1));
+  // si no hay dato de la semana anterior (primera semana), se compara con la primera lectura de esta
+  const firstThisWeek = Object.keys(li.historial || {}).filter((d) => d >= week && d <= addDays(week, 6) && li.historial[d].seguidores != null).sort()[0];
+  const before = followersOn(li, addDays(week, -1)) ?? (firstThisWeek ? li.historial[firstThisWeek].seguidores! : null);
   return { now, delta: now !== null && before !== null ? now - before : null };
 }
