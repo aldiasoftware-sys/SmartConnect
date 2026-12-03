@@ -6,8 +6,9 @@
 // API oficial si está conectada; si no, el perfil público con Chrome sin ventana).
 // LinkedIn (Millán): «linkedin_stats», que guarda /api/linkedin/stats con lo que lee n8n del perfil público con Apify (9:00, 14:00 y 20:00).
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, Eye, Flame, Heart, MessageCircle, Minus, Play, Radio, Repeat2, Target, ThumbsUp, Trophy, UserPlus, Users } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, Eye, Flame, Heart, MessageCircle, Minus, Pencil, Play, Radio, Repeat2, Target, ThumbsUp, Trophy, UserPlus, Users } from "lucide-react";
 import { LI_PROFILE, interacciones, useLinkedInStats } from "@/lib/linkedin";
+import { abrirObjetivos, mesActual, mesCorto, nombreMes, useObjetivos } from "@/lib/objetivos";
 import { supabase } from "@/lib/supabase";
 import { useSocial } from "@/lib/SocialContext";
 import { ACCOUNTS, TARGETS, addDays, fmt, isPublished, shortDate, today, weekStart } from "@/lib/social";
@@ -79,6 +80,10 @@ export default function RedPage() {
   const [igs, setIgs] = useState<IGStats | null>(null);
   const [tts, setTts] = useState<TTStats | null>(null);
   const liAll = useLinkedInStats();
+  // objetivo de seguidores del mes (formulario del día 1): la gráfica grande lo toma como el 100 %
+  const objetivos = useObjetivos();
+  const mes = mesActual();
+  const meta = objetivos?.[mes]?.[p] ?? null;
   const lis = p === "linkedin" ? liAll : null;
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [badImg, setBadImg] = useState<Record<string, true>>({});
@@ -184,6 +189,7 @@ export default function RedPage() {
   }, [p, yt, igs, tts, lis, now, snapshots, acc, from, t0]);
   const cur = p === "youtube" ? (now?.subs ?? yt?.canal.suscriptores ?? null) : p === "instagram" && igs ? igs.cuenta.seguidores : p === "tiktok" && tts ? tts.cuenta.seguidores
     : p === "linkedin" ? (lis?.cuenta?.seguidores ?? null) : (followers[followers.length - 1]?.v ?? null);
+  const metaPct = meta && cur !== null ? (cur / meta) * 100 : null;
   // LinkedIn: posts propios (sin los compartidos de otros), mejor post, interacciones por semana y racha
   const liPosts = (lis?.posts || []).filter((x) => !x.repost).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
   const liBest = [...liPosts].sort((a, b) => interacciones(b) - interacciones(a))[0];
@@ -271,11 +277,19 @@ export default function RedPage() {
             <span className="rd-muted">{RANGES.find((r) => r.id === range)?.l === "Todo" ? "desde el inicio" : `últimos ${RANGES.find((r) => r.id === range)?.l}`}</span>
             {p === "youtube" && first !== null && now && now.subs > first && <span className="rd-new">+{now.subs - first} desde que abriste</span>}
           </div>
+          <div className="rd-goal">
+            {meta
+              ? <><span className="rd-goal-bar"><i style={{ width: `${Math.min(100, metaPct ?? 0)}%`, background: T.accent }} /></span>
+                  <span><b>{metaPct === null ? "—" : `${metaPct.toFixed(0)} %`}</b> del objetivo de {nombreMes(mes)} ({fmt(meta)}){cur !== null && cur < meta ? ` · faltan ${fmt(meta - cur)}` : cur !== null ? " · ¡conseguido!" : ""}</span>
+                  <button onClick={abrirObjetivos} title="Cambiar los objetivos del mes"><Pencil /></button></>
+              : <button className="rd-goal-set" onClick={abrirObjetivos}><Target /> Poner objetivo de {nombreMes(mes)}</button>}
+          </div>
         </div>
         <div className="rd-range">{RANGES.map((r) => <button key={r.id} className={range === r.id ? "on" : ""} onClick={() => setRange(r.id)}>{r.l}</button>)}</div>
         <div className="rd-chart">
           {followers.length >= 2
-            ? <AreaChart labels={followers.map((f) => dayLbl(f.d))} series={[{ id: "f", label: T.unit, color: T.accent, values: followers.map((f) => f.v) }]} height={260} />
+            ? <AreaChart labels={followers.map((f) => dayLbl(f.d))} series={[{ id: "f", label: T.unit, color: T.accent, values: followers.map((f) => f.v) }]} height={260}
+                goal={meta ? { value: meta, label: `Objetivo ${mesCorto(mes)}: ${fmt(meta)}` } : undefined} goalAsTop />
             : <div className="rd-empty"><span>La curva se dibuja sola en cuanto haya dos días de datos.</span><small>{p === "tiktok" ? "El Mac de Guille los apunta solo cada 30 min." : p === "linkedin" ? "n8n los lee solos a las 9:00, 14:00 y 20:00." : "El PC los apunta solo cada 10 min."}</small></div>}
         </div>
       </section>

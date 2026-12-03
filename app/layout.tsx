@@ -5,6 +5,7 @@ import { CalendarCheck, CalendarDays, LogOut, User, Users } from "lucide-react";
 import "./globals.css";
 import Sidebar, { NAV_SECTIONS } from "@/components/Sidebar";
 import WeeklyCheckin from "@/components/WeeklyCheckin";
+import ObjetivosMes from "@/components/ObjetivosMes";
 import SalesProvider from "@/lib/SalesContext";
 import SocialProvider, { useSocial } from "@/lib/SocialContext";
 import { AuthProvider, OPEN_PATHS, useAuth } from "@/lib/AuthContext";
@@ -91,6 +92,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 <div key={pathname} className={!isAuthPage ? "animate-in" : ""}>{children}</div>
               </main>
               {!isAuthPage && <WeeklyCheckin />}
+              {!isAuthPage && <ObjetivosMes />}
               <SweepFiles />
             </SocialProvider>
           </SalesProvider>

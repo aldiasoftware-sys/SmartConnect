@@ -50,15 +50,23 @@ function useWidth<T extends HTMLElement>(fallback = 640) {
 export type Series = { id: string; label: string; color: string; values: (number | null)[] };
 
 /** Evolución en el tiempo: una o varias curvas suaves con área en degradado, cruz y tarjeta al pasar el ratón. */
-export function AreaChart({ labels, series, height = 240, tipLabel, format = fmt, goal }: {
+export function AreaChart({ labels, series, height = 240, tipLabel, format = fmt, goal, goalAsTop = false }: {
   labels: string[]; series: Series[]; height?: number; tipLabel?: (i: number) => string; format?: (n: number) => string; goal?: { value: number; label: string };
+  /** el objetivo es el techo de la gráfica (100 %) y el eje va en porcentaje; si se supera, la gráfica crece por encima */
+  goalAsTop?: boolean;
 }) {
   const uid = useId().replace(/:/g, "");
   const [ref, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const H = height, L = 40, R = 12, T = 14, B = 28;
   const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
-  const max = niceMax(Math.max(0, goal?.value || 0, ...all));
+  const dataMax = Math.max(0, ...all);
+  const asTop = goalAsTop && !!goal && goal.value > 0;
+  const max = asTop ? Math.max(goal!.value, dataMax <= goal!.value ? goal!.value : Math.ceil(dataMax / (goal!.value * 0.25)) * goal!.value * 0.25)
+    : niceMax(Math.max(0, goal?.value || 0, ...all));
+  // con el objetivo como techo, las marcas del eje son 0 %, 25 %, 50 %, 75 %, 100 % (y lo que pase de ahí)
+  const marks = asTop ? Array.from({ length: Math.round(max / (goal!.value * 0.25)) + 1 }, (_, i) => i * goal!.value * 0.25) : ticks(max);
+  const markLabel = (v: number) => (asTop ? `${Math.round((v / goal!.value) * 100)} %` : format(Math.round(v)));
   const n = labels.length;
   const x = (i: number) => L + (n <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (n - 1));
   const y = (v: number) => T + (1 - v / max) * (H - T - B);
@@ -78,10 +86,10 @@ export function AreaChart({ labels, series, height = 240, tipLabel, format = fmt
             </linearGradient>
           ))}
         </defs>
-        {ticks(max).map((v) => (
+        {marks.map((v) => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 ? "ch-base" : "ch-grid"} />
-            <text x={L - 8} y={y(v) + 4} textAnchor="end" className="ch-tick">{format(Math.round(v))}</text>
+            <text x={L - 8} y={y(v) + 4} textAnchor="end" className="ch-tick">{markLabel(v)}</text>
           </g>
         ))}
         {labels.map((l, i) => i === n - 1 || (i % step === 0 && n - 1 - i >= step * 0.6) ? (

@@ -2078,3 +2078,13 @@ a.pw-chip:hover { filter: brightness(.96); }
 .creando-pulso { animation: creandoPulso 1.6s ease-in-out infinite; }
 @keyframes creandoPulso { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .creando-spin, .creando-pulso { animation: none; } }
+
+/* Redes: objetivo de seguidores del mes (formulario del día 1) */
+.rd-goal { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: .8125rem; color: var(--text-secondary); flex-wrap: wrap; }
+.rd-goal b { color: var(--ink); font-weight: 600; }
+.rd-goal-bar { width: 120px; height: 6px; border-radius: 99px; background: var(--bg-surface); overflow: hidden; flex-shrink: 0; }
+.rd-goal-bar i { display: block; height: 100%; border-radius: 99px; transition: width .8s cubic-bezier(.2,.8,.2,1); }
+.rd-goal button { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: var(--text-secondary); cursor: pointer; padding: 2px; border-radius: 6px; }
+.rd-goal button:hover { color: var(--ink); }
+.rd-goal button svg { width: 14px; height: 14px; }
+.rd-goal .rd-goal-set { border: 1px dashed var(--rd-line, rgba(255,255,255,.18)); padding: 5px 10px; border-radius: 99px; font-size: .75rem; }
