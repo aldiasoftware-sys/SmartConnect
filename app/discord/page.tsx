@@ -21,6 +21,9 @@ const TABS: { id: Tab; label: string; icon: any }[] = [
   { id: "automatizaciones", label: "Automatizaciones", icon: Workflow },
 ];
 
+/** Últimas métricas vistas en este navegador: la pantalla sale con ellas al momento mientras llegan las nuevas. */
+const STATS_CACHE = "sc-discord-stats";
+
 /** Respuesta de una función de Cloudflare; en `next dev` no existen y llega HTML. */
 async function callApi<T>(url: string, init: RequestInit): Promise<{ ok: boolean; data?: T; error?: string; noServer?: boolean }> {
   try {
@@ -49,11 +52,21 @@ export default function DiscordPage() {
   const [toast, setToast] = useState("");
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(""), 4500); };
 
-  const loadStats = useCallback(async () => {
+  // Se enseña al momento lo último que se vio (guardado en este navegador) y se actualiza por detrás.
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    try { const c = localStorage.getItem(STATS_CACHE); if (c) setStats(JSON.parse(c)); } catch { /* sin caché */ }
+  }, []);
+  const loadStats = useCallback(async (fresco = false) => {
     if (!session) return;
-    const r = await callApi<DiscordStats>("/api/discord/stats", { headers: auth });
+    setUpdating(true);
+    const r = await callApi<DiscordStats>(`/api/discord/stats${fresco ? "?fresco=1" : ""}`, { headers: auth });
+    setUpdating(false);
     if (r.noServer) setNoServer(true);
-    if (r.ok && r.data) { setStats(r.data); setStatsErr(""); } else setStatsErr(r.error || "");
+    if (r.ok && r.data) {
+      setStats(r.data); setStatsErr("");
+      try { localStorage.setItem(STATS_CACHE, JSON.stringify(r.data)); } catch { /* lleno */ }
+    } else setStatsErr(r.error || "");
   }, [session, auth]);
   useEffect(() => { loadStats(); }, [loadStats]);
 
@@ -75,7 +88,9 @@ export default function DiscordPage() {
         <div className="seg">
           {TABS.map((t) => <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}><t.icon style={{ width: 14, height: 14, marginRight: 6, verticalAlign: -2 }} />{t.label}</button>)}
         </div>
-        {tab === "resumen" && <button className="btn-ghost" style={{ width: "auto" }} onClick={loadStats}><RefreshCw style={{ width: 15, height: 15 }} /> Actualizar</button>}
+        {tab === "resumen" && <button className="btn-ghost" style={{ width: "auto" }} onClick={() => loadStats(true)} disabled={updating}>
+          <RefreshCw className={updating ? "creando-spin" : ""} style={{ width: 15, height: 15 }} /> {updating ? (stats ? "Actualizando…" : "Cargando…") : "Actualizar"}
+        </button>}
       </div>
 
       {tab === "resumen" && <Resumen stats={stats} />}
