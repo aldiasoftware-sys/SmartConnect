@@ -67,7 +67,8 @@ export default function PublishLive({ dark = false }: { dark?: boolean }) {
     videos.set(i.clave, v);
   }
   const porDia = (d: Date | string) => { const k = typeof d === "string" ? d : iso(d); return [...videos.values()].filter((v) => iso(new Date(v.hora)) === k).sort((a, b) => a.hora.localeCompare(b.hora)); };
-  const faltan = (d: Date, vs: Video[]) => (iso(d) < hoy ? [] : TURNOS.filter((t) => !vs.some((v) => v.quien === t.quien && v.redes.youtube)));
+  const limite = (() => { const x = new Date(); x.setDate(x.getDate() + 6); return iso(x); })();
+  const faltan = (d: Date, vs: Video[]) => (iso(d) < hoy || iso(d) > limite ? [] : TURNOS.filter((t) => !vs.some((v) => v.quien === t.quien && v.redes.youtube)));
   const enCurso = Object.values(raw).filter((i) => i.fase === "subiendo" || i.fase === "procesando").length;
 
   // estado de una red de un vídeo (el mismo para el chip grande y el puntito del calendario)
@@ -142,7 +143,8 @@ export default function PublishLive({ dark = false }: { dark?: boolean }) {
     programados: vidMes.filter((v) => ["plan", "wait", "run", "pend"].includes(estadoVideo(v))).length,
     huecos: delMes.reduce((n, d) => n + faltan(d, porDia(d)).length, 0),
   };
-  const nombreMes = primero.toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+  const mayus = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const nombreMes = mayus(primero.toLocaleDateString("es-ES", { month: "long", year: "numeric" }));
   const selDate = (() => { const [y, m, dd] = sel.split("-").map(Number); return new Date(y, m - 1, dd); })();
   const irMes = (n: number) => {
     setMes(n);
@@ -154,9 +156,9 @@ export default function PublishLive({ dark = false }: { dark?: boolean }) {
     <section className={`pw ${dark ? "dark" : ""}`}>
       <header className="pw-head">
         <span className={`pw-live ${enCurso ? "busy" : ""}`} />
-        <b>{vista === "mes" ? <span style={{ textTransform: "capitalize" }}>{nombreMes}</span> : "Publicación de la semana"}</b>
+        <b>{vista === "mes" ? nombreMes : "Publicación de la semana"}</b>
         <small>{enCurso ? "el PC está subiendo ahora mismo" : vista === "mes"
-          ? `${resumen.publicados} publicados · ${resumen.programados} programados${resumen.huecos ? ` · ${resumen.huecos} huecos` : ""}`
+          ? `${resumen.publicados} publicados · ${resumen.programados} programados${resumen.huecos ? ` · ${resumen.huecos} por preparar esta semana` : ""}`
           : "Millán 11:00 · Guille 17:00"}</small>
         <div className="pm-switch" role="tablist" aria-label="Vista">
           <button role="tab" aria-selected={vista === "mes"} className={vista === "mes" ? "on" : ""} onClick={() => cambiarVista("mes")}><CalendarDays /> Mes</button>
@@ -194,7 +196,7 @@ export default function PublishLive({ dark = false }: { dark?: boolean }) {
                       <span key={`f-${t.quien}`} className={`pm-ev ghost ${t.quien}`}><b>{t.hora}</b><span className="pm-ev-t">Falta vídeo</span></span>
                     ) : v && (
                       <span key={v.clave} className={`pm-ev ${v.quien || ""} st-${estadoVideo(v)}`}>
-                        <b>{HORA(v.hora)}</b><span className="pm-ev-t">{v.titulo}</span>
+                        <b>{HORA(v.hora)}</b><span className="pm-ev-t" title={v.titulo}>{v.titulo}</span>
                         <span className="pm-dots" aria-label={REDES.map((r) => `${RED_NOMBRE[r]}: ${estadoRed(v, r).txt}`).join(", ")}>
                           {REDES.map((r) => <i key={r} className={`st-${estadoRed(v, r).cls}`} title={`${RED_NOMBRE[r]}: ${estadoRed(v, r).txt}`} />)}
                         </span>
@@ -208,7 +210,7 @@ export default function PublishLive({ dark = false }: { dark?: boolean }) {
 
           <div className="pm-detail">
             <div className="pm-detail-head">
-              <b style={{ textTransform: "capitalize" }}>{sel === hoy ? "Hoy · " : ""}{selDate.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}</b>
+              <b>{sel === hoy ? "Hoy · " : ""}{mayus(selDate.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }))}</b>
               <span className="pm-legend">
                 <span><i className="st-ok" /> Publicado</span><span><i className="st-plan" /> Programado</span><span><i className="st-pend" /> A mano</span>
                 <span><i className="st-late" /> Pendiente</span><span><i className="st-bad" /> Error</span>
