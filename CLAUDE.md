@@ -99,3 +99,14 @@ Prioridad: 1) Contenido · 2) CRM · 3) Cuadro semanal y metas · 4) Registro de
 ## Reuniones › Actas (17-11, app de Mac «Reuniones ALDIA»)
 - Skill `reuniones-aldia` (en Skills): app de Mac que graba, transcribe en local (Whisper) y escribe el acta con Claude; sube cada reunión a `reuniones` con origen «Grabada» y las columnas `acta`, `transcripcion`, `peticiones` y `clave_local` (upsert por `clave_local`). SQL: `reuniones_actas.sql`.
 - En `/reuniones`: botón «Actas» (`components/ActasReuniones.tsx`, Markdown mínimo propio) y «Ver acta» en la ficha. Las grabadas no piden «¿Asistirás?» (`lib/asistencia.ts`).
+
+## ALDIA Leads (09-12-2026) · buscar y cerrar clientes
+- Sección `/leads` (menú Comercial): embudo (Para aprobar → Contactados → Han respondido → Reunión → Propuesta → Ganados), ficha con nota 0-100, señales con prueba, borradores editables y conversación; pestañas Descartadas (revisar la nota) y Búsquedas (cola sector × zona).
+- Decisiones de Guille: **Claude redacta, Guille aprueba** cada mensaje (Telegram o panel); primer contacto **email + LinkedIn** (LinkedIn a mano); WhatsApp solo cuando el lead ya contestó (botón wa.me con el texto); sectores A turismo/actividades y B negocios con citas.
+- Motor: `lib/server/prospeccion.ts` (Google Places Text Search → auditoría de su web sin IA → Claude `claude-opus-5-5` con salida estructurada puntúa y redacta → Telegram → Gmail API). Nunca se escribe a clientes propios (regex PROPIOS: F&T, Silva Stylo) ni a cadenas.
+- Funciones: `/api/leads/cron?tarea=buscar|repartir|respuestas|seguimientos` (cabecera `x-leads-secret`), `/api/leads/telegram` (webhook de @aldialeads_bot, secret_token = LEADS_SECRET), `/api/leads/accion` (panel, JWT del equipo).
+- Reloj: Worker `aldia-leads-cron` (`workers/leads-cron`, `npx wrangler@3 deploy` desde esa carpeta). Pausa: secreto `PAUSA=1` en el Worker (borrarlo para reanudar).
+- Tablas: `leads_setup.sql` (leads, lead_mensajes, lead_busquedas) + volver a ejecutar `seguridad_rls.sql`.
+- Secretos en Cloudflare Pages (aldiasmart): GOOGLE_PLACES_KEY, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, LEADS_TELEGRAM_TOKEN, LEADS_TELEGRAM_CHAT, LEADS_SECRET, ANTHROPIC_API_KEY; opcionales LEADS_CALENDAR_URL, LEADS_LIMITE_DIA (15), LEADS_FROM_NAME. Copia local en el Llavero (cuenta `aldia-leads`) y `~/.aldia/leads/oauth-client.json`.
+- Google Cloud: proyecto `aldia-leads` de aldiasoftware@gmail.com (Places API New + Gmail API; OAuth «ALDIA Leads» en producción, sin verificar). Envía desde aldiasoftware@gmail.com (aldiaproject.es no tiene buzón). **Resend NO** para correo en frío (lo prohíbe y es la cuenta de la newsletter).
+- Ritmo: ≈ 50 empresas evaluadas por noche, hasta 15 tarjetas al día; seguimientos a los 3 y 8 días; «perdido» a los 15 sin respuesta.
