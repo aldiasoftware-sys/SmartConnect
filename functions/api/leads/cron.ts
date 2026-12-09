@@ -3,6 +3,7 @@
 //                 (auditoría de su web + Claude). Las de nota ≥ 70 quedan con su borrador y, si hay hueco hoy, van a Telegram.
 //   repartir      por la mañana: manda a Telegram los borradores cualificados que no cupieron ayer (hasta el límite diario).
 //   respuestas    lee Gmail: cada respuesta de un lead se clasifica, se prepara la contestación y va a Telegram.
+//                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
 import { json } from "../../../lib/server/nl";
@@ -11,6 +12,7 @@ import {
   historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
+import { ordenarBandeja } from "../../../lib/server/bandeja";
 
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
 const site = (ctx: Ctx) => new URL(ctx.request.url).origin;
@@ -24,7 +26,12 @@ export async function onRequestPost(ctx: Ctx) {
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
     if (tarea === "repartir") return json({ ok: true, ...(await repartir(ctx)) });
-    if (tarea === "respuestas") return json({ ok: true, ...(await respuestas(ctx)) });
+    if (tarea === "respuestas") {
+      const r = await respuestas(ctx);
+      const hilos = new Set((await db<{ gmail_thread_id: string }[]>(ctx.env, "leads?gmail_thread_id=not.is.null&select=gmail_thread_id")).map((l) => l.gmail_thread_id));
+      const bandeja = await ordenarBandeja(ctx.env, { hilosLeads: hilos }).catch((e) => ({ error: String(e) }));
+      return json({ ok: true, ...r, bandeja });
+    }
     if (tarea === "seguimientos") return json({ ok: true, ...(await seguimientos(ctx)) });
     return json({ ok: false, error: "tarea desconocida" }, 400);
   } catch (e: any) {

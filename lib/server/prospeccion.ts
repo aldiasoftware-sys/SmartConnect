@@ -292,7 +292,7 @@ export async function gmailToken(env: Env) {
   tokenCache = { t: j.access_token, exp: Date.now() + j.expires_in * 1000 };
   return tokenCache.t;
 }
-async function gmail(env: Env, path: string, init: { method?: string; body?: unknown } = {}) {
+export async function gmail(env: Env, path: string, init: { method?: string; body?: unknown } = {}) {
   const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, {
     method: init.method || "GET", headers: { authorization: `Bearer ${await gmailToken(env)}`, "content-type": "application/json" },
     body: init.body ? JSON.stringify(init.body) : undefined,
