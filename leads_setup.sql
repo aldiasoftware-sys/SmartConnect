@@ -1,7 +1,7 @@
 -- =====================================================================
 -- ALDIA LEADS · buscar, cualificar y cerrar clientes (09-12-2026)
--- Ejecutar en Supabase → SQL Editor y DESPUÉS volver a ejecutar seguridad_rls.sql
--- (les pone la política «Solo equipo»). Se puede ejecutar varias veces.
+-- Ejecutar en Supabase → SQL Editor (ya trae su política «Solo equipo»).
+-- Se puede ejecutar varias veces.
 --
 -- leads           una empresa (de Google Maps, la web, Discord o a mano) con su nota 0-100
 -- lead_mensajes   todo lo que se escribe o se recibe: borradores, enviados, respuestas
@@ -125,4 +125,18 @@ INSERT INTO lead_busquedas (sector, consulta, zona, prioridad) VALUES
   ('citas', 'clínica de fisioterapia', 'Alcobendas', 3)
 ON CONFLICT (consulta, zona) DO NOTHING;
 
--- Y ahora: ejecutar seguridad_rls.sql entero.
+
+
+-- Política «Solo equipo» para estas 3 tablas (lo mismo que hace seguridad_rls.sql, sin tocar las demás)
+DO $$
+DECLARE t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['leads','lead_mensajes','lead_busquedas'] LOOP
+    EXECUTE format('REVOKE ALL ON public.%I FROM anon', t);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO authenticated', t);
+    EXECUTE format('DROP POLICY IF EXISTS "Solo equipo" ON public.%I', t);
+    EXECUTE format('CREATE POLICY "Solo equipo" ON public.%I FOR ALL TO authenticated USING (public.is_team()) WITH CHECK (public.is_team())', t);
+  END LOOP;
+END $$;
+
+SELECT tablename, policyname FROM pg_policies WHERE tablename IN ('leads','lead_mensajes','lead_busquedas');
