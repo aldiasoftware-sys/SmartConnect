@@ -32,6 +32,10 @@ export async function onRequestPost(ctx: Ctx) {
       const bandeja = await ordenarBandeja(ctx.env, { hilosLeads: hilos }).catch((e) => ({ error: String(e) }));
       return json({ ok: true, ...r, bandeja });
     }
+    if (tarea === "bandeja") {   // de noche, solo ordenar el correo
+      const hilos = new Set((await db<{ gmail_thread_id: string }[]>(ctx.env, "leads?gmail_thread_id=not.is.null&select=gmail_thread_id")).map((l) => l.gmail_thread_id));
+      return json({ ok: true, bandeja: await ordenarBandeja(ctx.env, { hilosLeads: hilos }) });
+    }
     if (tarea === "seguimientos") return json({ ok: true, ...(await seguimientos(ctx)) });
     return json({ ok: false, error: "tarea desconocida" }, 400);
   } catch (e: any) {

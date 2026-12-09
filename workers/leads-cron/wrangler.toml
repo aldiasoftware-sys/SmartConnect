@@ -13,5 +13,6 @@ crons = [
   "*/20 22,23,0-4 * * *",   # buscar: 23:00-05:40 Madrid, cada 20 min (3 empresas por pasada ≈ 50 por noche)
   "30 7 * * *",             # repartir: 08:30 Madrid, borradores a Telegram
   "*/10 6-21 * * *",        # respuestas: 07:00-22:50 Madrid, cada 10 min
-  "0 8,15 * * 1-5"          # seguimientos: 09:00 y 16:00 Madrid, de lunes a viernes
+  "0 8,15 * * 1-5",         # seguimientos: 09:00 y 16:00 Madrid, de lunes a viernes
+  "5,35 22,23,0-5 * * *"    # bandeja: 23:00-06:59 Madrid, ordenar el correo cada 30 min
 ]

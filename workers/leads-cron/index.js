@@ -3,6 +3,7 @@ const TAREA = {
   "30 7 * * *": "repartir",
   "*/10 6-21 * * *": "respuestas",
   "0 8,15 * * 1-5": "seguimientos",
+  "5,35 22,23,0-5 * * *": "bandeja",
 };
 export default {
   async scheduled(event, env, ctx) {
