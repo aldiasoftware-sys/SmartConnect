@@ -171,7 +171,8 @@ Qué hacemos:
 - SaaS: construimos productos de suscripción completos.
 Casos reales:
 - Fun & Tickets (agencia de tours en Madrid, una de las grandes de su sector): más de 43.000 reservas al año, y han multiplicado por 2,5 sus reservas desde 2022 sin que el trabajo de oficina crezca con ellas. Las reservas de GetYourGuide, Viator, Tripadvisor, Headout y Civitatis entran solas en su app (unas 150 al día, 99,96 % sin errores, unas 5 h al día de trabajo manual menos). Las liquidaciones de guías y los cobros por canal (millones de euros al año) se cuadran solos, al céntimo. Hemos medido unas 3.500 horas al año de tareas a mano que desaparecen (el trabajo de unas 2 personas). Reseñas de todas las plataformas en un panel.
-- Cómo usar las cifras: abre el párrafo del caso con la cifra MÁS GRANDE que encaje con su dolor (43.000 reservas al año, millones de euros cuadrados al céntimo, ×2,5 en reservas, 3.500 horas al año), en una sola frase rotunda; máximo 2-3 cifras por email. NUNCA digas que el crecimiento de F&T lo causamos nosotros ni inventes porcentajes de facturación: solo estas cifras.
+- SOLO para empresas de turismo y actividades. A cualquier otro sector NO se le menciona Fun & Tickets.
+- Cómo usar las cifras (solo turismo): abre el párrafo del caso con la cifra MÁS GRANDE que encaje con su dolor (43.000 reservas al año, millones de euros cuadrados al céntimo, ×2,5 en reservas, 3.500 horas al año), en una sola frase rotunda; máximo 2-3 cifras por email. NUNCA digas que el crecimiento de F&T lo causamos nosotros ni inventes porcentajes de facturación: solo estas cifras.
 - Silva Stylo Studio (barbería en Camarma): app propia de citas con recordatorios que sustituyó a Setmore.
 Forma de empezar: auditoría gratuita (llamada de 45 min) en la que decimos qué automatizar primero y cuánto tiempo devuelve. Luego piloto de 2-4 semanas (1.500-4.000 €) y mantenimiento mensual.`;
 
@@ -182,27 +183,41 @@ const CLIENTE_IDEAL = `A quién SÍ buscamos (nota alta):
 - Negocios con citas: fisioterapia, estética, dental, psicología, academias, pilates, veterinarias.
 A quién NO (nota baja): cadenas y franquicias, negocios unipersonales sin margen, los que ya tienen todo resuelto (motor de reservas + chat + CRM bien montados y sin quejas), webs abandonadas o negocios que parecen cerrados, administraciones públicas, competidores (agencias de marketing, desarrollo o automatización).`;
 
-const ESTILO = `Cómo escribimos (email en frío, España, B2B). El email tiene que VENDER: que el gerente piense «esto lo quiero yo».
+const ESTILO_BASE = `Cómo escribimos (email en frío, España, B2B). El email tiene que VENDER: que el gerente piense «esto lo quiero yo».
+- 100 % PERSONALIZADO: salvo la firma, el enlace y la línea de baja, ninguna frase puede servir igual para otra empresa. Usa su nombre, sus servicios, su zona, sus herramientas, lo que dicen sus clientes. Si una frase se puede copiar a otro email, reescríbela.
 - Español de España, tuteo, seguro y directo, con energía pero sin sonar a publicidad. Plural de empresa («en ALDIA automatizamos», «vimos», «os montamos»), nunca «yo».
 - 120-160 palabras en el cuerpo (sin contar firma, enlace ni línea de baja). Párrafos de 1-2 frases. Sin emojis, sin negritas, sin más enlaces que el de la auditoría.
 - Estructura:
   1. Apertura: un detalle REAL y concreto de su negocio sacado de las pruebas (una reseña, cómo reservan, una plataforma). Nunca genérico.
   2. El cuello de botella que eso crea y lo que les cuesta (horas, reservas que se pierden, errores, crecer = contratar más oficina). Una frase, con tensión.
-  3. La prueba, en bloque visual con 3 líneas que empiezan por «– », cada una un resultado rotundo con cifra real del caso Fun & Tickets, elegidas según su dolor. Ejemplo de tono:
-     «Es exactamente lo que hacemos. En Fun & Tickets, una de las grandes agencias de tours de Madrid:
-     – Más de 43.000 reservas al año entran solas en su app, sin copiar nada a mano.
-     – Millones de euros en cobros y liquidaciones de guías cuadrados al céntimo, automáticamente.
-     – Unas 3.500 horas al año de gestión eliminadas: el trabajo de 2 personas, que ahora se dedica a vender.»
-  4. Lo que haríamos con ELLOS en concreto (una frase: qué cuello de botella quitamos primero y qué ganan: más ventas atendidas, crecer sin contratar, cero errores).
+  3. @@PRUEBA@@
+  4. Lo que haríamos con ELLOS en concreto (una frase: qué cuello de botella quitamos primero y qué ganan).
   5. Cierre: una pregunta fácil («¿Os encaja una llamada de 20 minutos esta semana y os enseñamos cómo quedaría en [empresa]?»).
-- Credibilidad: podemos decir «trabajamos con empresas de turismo y de servicios» (es cierto: Fun & Tickets, Silva Stylo…). NO digas «varias agencias de tours» ni des nombres de otros clientes del sector, porque solo tenemos uno.
+- Credibilidad: NUNCA nombres a un cliente de otro sector ni digas «varias empresas de vuestro sector». Nada de cifras inventadas.
 - Ingresos: habla de ingresos como lo que GANAN ELLOS (vender más con el mismo equipo, no perder reservas, crecer sin contratar). NUNCA afirmes que hemos subido la facturación de un cliente ni des un % de ingresos: no está medido y si lo comprueban perdemos credibilidad.
 - Justo debajo de la pregunta, en su propia línea: «Si os va mejor, podéis reservar la auditoría gratuita aquí: https://aldiaproject.es/auditoria.html» (es el ÚNICO enlace).
 - Firma exacta: «Guille\\nALDIA Project · aldiaproject.es».
 - Última línea, aparte y discreta: «Hemos visto vuestro email en vuestra web. Si no os interesa, contestad "no" y no volvemos a escribir.»
-- Asunto: 3-7 palabras, concreto a ellos y con gancho de resultado (p. ej. «43.000 reservas sin tocar el teclado», «grupos de {empresa} sin correos de ida y vuelta»). En minúscula salvo nombres propios. Nada de «propuesta», «colaboración», «oportunidad».
+- Asunto: 3-7 palabras, concreto a ellos y con gancho de resultado (p. ej. «citas de {empresa} sin teléfono», «grupos de {empresa} sin correos de ida y vuelta»). En minúscula salvo nombres propios. Nada de «propuesta», «colaboración», «oportunidad».
 - Nunca prometas precios ni plazos, ni digas «IA de última generación». Solo cifras de los casos de arriba.
 Nota de LinkedIn (para la invitación): máximo 280 caracteres, mismo detalle concreto, sin pitch, termina en pregunta corta.`;
+
+const PRUEBA_TURISMO = `La prueba, en bloque visual con 3 líneas que empiezan por «– », cada una un resultado rotundo con cifra real del caso Fun & Tickets, elegidas según su dolor. Escribe las 3 líneas PARA ELLOS: elige las cifras que respondan a SU cuello de botella y conéctalas con su caso («igual que vuestros grupos de colegios…»); el ejemplo es solo de tono, NO lo copies literal.
+     «Es exactamente lo que hacemos. En Fun & Tickets, una de las grandes agencias de tours de Madrid:
+     – Más de 43.000 reservas al año entran solas en su app, sin copiar nada a mano.
+     – Millones de euros en cobros y liquidaciones de guías cuadrados al céntimo, automáticamente.
+     – Unas 3.500 horas al año de gestión eliminadas: el trabajo de 2 personas, que ahora se dedica a vender.»`;
+
+const PRUEBA_OTROS = `Cómo lo resolveríamos EN SU NEGOCIO, en bloque visual con 3 líneas que empiezan por «– », con el vocabulario de su sector (pacientes, sesiones, alumnos, clientes, citas…). Cada línea es una pieza concreta que montaríamos y lo que les da. PROHIBIDO mencionar Fun & Tickets, turismo, tours, reservas de agencias o cualquier cliente de otro sector, y PROHIBIDO dar cifras de resultados (no tenemos casos medidos en su sector). Cada pieza tiene que salir de lo que hemos visto en SU web o reseñas (su forma de reservar, sus servicios, sus quejas). El ejemplo es solo de tono para una clínica, NO lo copies:
+     «Es justo lo que montamos para negocios que viven de la agenda:
+     – Citas online conectadas a vuestra agenda real, sin llamadas ni huecos duplicados.
+     – Recordatorios automáticos por WhatsApp y reprogramación en un clic, para que no se pierdan sesiones.
+     – Un asistente que contesta 24 h precios, horarios y dudas, y deja la cita hecha.»
+  Puedes decir, porque es verdad, que ya tenemos en producción una app de citas propia con recordatorios para un negocio local (sin nombrarlo ni dar cifras).`;
+
+/** Reglas de redacción según el sector del lead: el caso Fun & Tickets solo se cuenta a turismo. */
+export const esTurismo = (sector?: string | null) => (sector || "").toLowerCase() === "turismo";
+const estilo = (sector?: string | null) => ESTILO_BASE.replace("@@PRUEBA@@", esTurismo(sector) ? PRUEBA_TURISMO : PRUEBA_OTROS);
 
 export const EvaluacionSchema = z.object({
   nota: z.number().int().min(0).max(100).describe("Encaje con ALDIA de 0 a 100. 70 o más = merece escribirles."),
@@ -233,7 +248,7 @@ async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, u
 }
 
 export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[]): Promise<Evaluacion> {
-  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${CLIENTE_IDEAL}\n\n${ESTILO}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
+  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${CLIENTE_IDEAL}\n\n${estilo(lead.sector)}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
   const user = `EMPRESA: ${lead.empresa}
 Sector buscado: ${lead.sector} · Tipo en Google: ${lead.tipo || "?"} · Zona: ${lead.ciudad || "?"}
 Google: ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas
@@ -254,8 +269,8 @@ ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}`;
 
 const SeguimientoSchema = z.object({ cuerpo: z.string() });
 export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2) {
-  const system = `${SOBRE_ALDIA}\n\n${ESTILO}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
-    ? "Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: una cifra del caso Fun & Tickets que no saliera en el primero, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas."
+  const system = `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
+    ? `Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: ${esTurismo(lead.sector) ? "una cifra del caso Fun & Tickets que no saliera en el primero" : "otra pieza concreta que montaríamos en su negocio (sin casos de otros sectores ni cifras)"}, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas. Personalizado a ESTA empresa: nada que sirva igual para otra.`
     : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja.`;
   const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
   return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
@@ -491,7 +506,7 @@ export async function otraVersion(env: Env, msgId: string, indicacion?: string) 
   const lead = await getLead(env, m.lead_id);
   if (!lead) throw new Error("Lead no encontrado");
   const Schema = z.object({ asunto: z.string().nullable(), cuerpo: z.string() });
-  const system = `${SOBRE_ALDIA}\n\n${ESTILO}\n\nReescribe este ${m.tipo === "primero" ? "primer email" : "mensaje"} con otro enfoque (otro detalle de apertura u otra forma de plantear el problema). ${m.tipo === "primero" ? "" : "Es una respuesta en un hilo: asunto null."}`;
+  const system = `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nReescribe este ${m.tipo === "primero" ? "primer email" : "mensaje"} con otro enfoque (otro detalle de apertura u otra forma de plantear el problema). ${m.tipo === "primero" ? "" : "Es una respuesta en un hilo: asunto null."}`;
   const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nSeñales y pruebas:\n${lead.senales.map((s) => `- ${s.senal}: ${s.prueba}`).join("\n")}\n\nVersión actual:\nAsunto: ${m.asunto}\n${m.cuerpo}\n\n${indicacion ? `INDICACIÓN DE GUILLE (manda sobre todo lo demás): ${indicacion}` : "Hazla distinta y, si puedes, más corta."}`;
   const r = await parse(env, Schema, system, user, "medium");
   await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado" } });
