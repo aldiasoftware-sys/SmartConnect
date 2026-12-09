@@ -38,11 +38,14 @@ function adminHeaders(env: Env): Record<string, string> {
   return key.startsWith("sb_") ? { apikey: key } : { apikey: key, authorization: `Bearer ${key}` };
 }
 
+/** Quita medios emojis (surrogates sueltos al recortar un texto): Supabase rechaza ese JSON. */
+const sinSurrogados = (_k: string, v: unknown) => typeof v === "string" ? v.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "") : v;
+
 export async function db<T = any>(env: Env, path: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<T> {
   const res = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${path}`, {
     method: init.method || "GET",
     headers: { ...adminHeaders(env), "content-type": "application/json", ...(init.prefer ? { prefer: init.prefer } : {}) },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body: init.body === undefined ? undefined : JSON.stringify(init.body, sinSurrogados),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`Supabase ${res.status}: ${text.slice(0, 300)}`);
