@@ -416,6 +416,30 @@ export async function tarjetasHoy(env: Env) {
 // =====================================================================
 // 7. Acciones (las usan Telegram y el panel)
 // =====================================================================
+// ---------------------------------------------------------------------
+// Nunca escribir dos veces a la misma empresa en frío
+// ---------------------------------------------------------------------
+const GRATIS = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|msn|protonmail|proton|gmx|aol|telefonica|movistar)\./i;
+const YA_TOCADO = "pendiente,contactado,respondio,reunion,propuesta,ganado,perdido,baja";
+
+/** Motivo por el que NO hay que escribir a este lead (otro lead con el mismo email o dominio ya contactado, o ya le escribimos desde Gmail); null si está limpio. */
+export async function yaContactado(env: Env, lead: { id: string; email: string | null; dominio: string | null }) {
+  const email = (lead.email || "").toLowerCase();
+  const domEmail = email.split("@")[1] || "";
+  const dominios = [...new Set([lead.dominio, GRATIS.test(domEmail) ? null : domEmail].filter(Boolean) as string[])];
+  const filtros = [email ? `email.ilike.${encodeURIComponent(email)}` : "", ...dominios.map((d) => `dominio.eq.${encodeURIComponent(d)}`), ...dominios.map((d) => `email.ilike.${encodeURIComponent("*@" + d)}`)].filter(Boolean);
+  if (filtros.length) {
+    const otros = await db<{ empresa: string; etapa: string }[]>(env, `leads?id=neq.${lead.id}&etapa=in.(${YA_TOCADO})&or=(${filtros.join(",")})&select=empresa,etapa&limit=1`);
+    if (otros[0]) return `Ya está en marcha como «${otros[0].empresa}» (${otros[0].etapa})`;
+  }
+  const q = [email && `to:${email}`, ...dominios.map((d) => `to:${d}`)].filter(Boolean).join(" OR ");
+  if (q) {
+    const r = await gmail(env, `messages?q=${encodeURIComponent(`in:sent (${q})`)}&maxResults=1`).catch(() => null);
+    if (r?.messages?.length) return "Ya le escribimos desde Gmail";
+  }
+  return null;
+}
+
 export async function aprobarYEnviar(env: Env, msgId: string, quien: string) {
   const m = await getMensaje(env, msgId);
   if (!m) throw new Error("Ese borrador ya no existe");
@@ -428,6 +452,15 @@ export async function aprobarYEnviar(env: Env, msgId: string, quien: string) {
     return { ya: false, m, lead };
   }
   if (!lead.email) throw new Error("Este lead no tiene email");
+  if (m.tipo === "primero") {   // candado: un solo primer email por empresa
+    const previos = await db<{ id: string }[]>(env, `lead_mensajes?lead_id=eq.${lead.id}&canal=eq.email&direccion=eq.saliente&estado=eq.enviado&select=id&limit=1`);
+    const motivo = previos.length || lead.ultimo_envio ? "A esta empresa ya le enviamos el primer email" : await yaContactado(env, lead);
+    if (motivo) {
+      await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado", error: motivo } });
+      if (!previos.length && !lead.ultimo_envio) await patchLead(env, lead.id, { etapa: "descartado", motivo, proxima_accion: null });
+      throw new Error(`No se envía: ${motivo}`);
+    }
+  }
   const inReplyTo = lead.gmail_thread_id && m.tipo !== "primero" ? await ultimoMessageId(env, lead.gmail_thread_id).catch(() => null) : null;
   const asunto = m.asunto || (await db<Mensaje[]>(env, `lead_mensajes?lead_id=eq.${lead.id}&tipo=eq.primero&select=asunto&limit=1`))[0]?.asunto || lead.empresa;
   const sent = await enviarEmail(env, { to: lead.email, asunto: m.tipo === "primero" ? asunto : `Re: ${asunto.replace(/^re:\s*/i, "")}`, cuerpo: m.cuerpo, threadId: m.tipo === "primero" ? null : lead.gmail_thread_id, inReplyTo });

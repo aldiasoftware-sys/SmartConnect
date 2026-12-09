@@ -8,7 +8,7 @@
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
 import { json } from "../../../lib/server/nl";
 import {
-  Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
+  Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
@@ -57,7 +57,13 @@ async function buscar(ctx: Ctx) {
     const { places, next } = await buscarPlaces(env, busqueda.consulta, busqueda.zona, busqueda.page_token);
     const ya = new Set((await db<{ place_id: string }[]>(env, `leads?place_id=in.(${places.map((p) => `"${p.id}"`).join(",") || '""'})&select=place_id`)).map((r) => r.place_id));
     const dominios = new Set((await db<{ dominio: string }[]>(env, `leads?dominio=in.(${places.map((p) => dominioDe(p.websiteUri)).filter(Boolean).map((d) => `"${d}"`).join(",") || '""'})&select=dominio`)).map((r) => r.dominio));
-    const filas = places.filter((p) => !ya.has(p.id) && !dominios.has(dominioDe(p.websiteUri) || "-")).map((p) => {
+    const vistos = new Set<string>();   // la misma empresa puede salir dos veces en una búsqueda (dos fichas, misma web)
+    const filas = places.filter((p) => {
+      const d = dominioDe(p.websiteUri);
+      if (ya.has(p.id) || (d && (dominios.has(d) || vistos.has(d)))) return false;
+      if (d) vistos.add(d);
+      return true;
+    }).map((p) => {
       const motivo = descarteRapido(p);
       if (motivo) descartados++; else nuevos++;
       return {
@@ -84,9 +90,10 @@ async function buscar(ctx: Ctx) {
       const a = await auditarWeb(lead.web!);
       const ev = await evaluar(env, lead, a, resenas);
       const email = ev.email_elegido && a.emails.includes(ev.email_elegido.toLowerCase()) ? ev.email_elegido.toLowerCase() : a.emails[0] || null;
-      const bueno = ev.nota >= NOTA_MINIMA && !!email && !!ev.cuerpo;
+      const repetido = ev.nota >= NOTA_MINIMA && email ? await yaContactado(env, { id: lead.id, email, dominio: lead.dominio }) : null;
+      const bueno = ev.nota >= NOTA_MINIMA && !!email && !!ev.cuerpo && !repetido;
       await patchLead(env, lead.id, {
-        nota: ev.nota, motivo: ev.motivo, senales: ev.senales, servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho,
+        nota: ev.nota, motivo: repetido ? `Repetida: ${repetido}` : ev.motivo, senales: ev.senales, servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho,
         email, emails: a.emails, contacto_nombre: ev.contacto_nombre, whatsapp: a.whatsapp, linkedin_url: a.linkedin,
         auditoria: { ...a, texto: a.texto.slice(0, 3000), resenasGoogle: resenas },
         etapa: bueno ? "cualificado" : "descartado",
