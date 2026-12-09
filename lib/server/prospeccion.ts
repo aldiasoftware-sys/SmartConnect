@@ -170,7 +170,8 @@ Qué hacemos:
 - Webs que convierten: rápidas, con SEO técnico y formularios conectados a CRM o WhatsApp.
 - SaaS: construimos productos de suscripción completos.
 Casos reales:
-- Fun & Tickets (agencia de tours en Madrid): las reservas de GetYourGuide, Viator, Tripadvisor, Headout y Civitatis entran solas en su app vía Bokun, unas 150 al día, 99,96 % sin errores, unas 5 h al día de trabajo manual menos; además liquidaciones de guías al céntimo y reseñas de todas las plataformas en un panel.
+- Fun & Tickets (agencia de tours en Madrid, una de las grandes de su sector): más de 43.000 reservas al año, y han multiplicado por 2,5 sus reservas desde 2022 sin que el trabajo de oficina crezca con ellas. Las reservas de GetYourGuide, Viator, Tripadvisor, Headout y Civitatis entran solas en su app (unas 150 al día, 99,96 % sin errores, unas 5 h al día de trabajo manual menos). Las liquidaciones de guías y los cobros por canal (millones de euros al año) se cuadran solos, al céntimo. Hemos medido unas 3.500 horas al año de tareas a mano que desaparecen (el trabajo de unas 2 personas). Reseñas de todas las plataformas en un panel.
+- Cómo usar las cifras: abre el párrafo del caso con la cifra MÁS GRANDE que encaje con su dolor (43.000 reservas al año, millones de euros cuadrados al céntimo, ×2,5 en reservas, 3.500 horas al año), en una sola frase rotunda; máximo 2-3 cifras por email. NUNCA digas que el crecimiento de F&T lo causamos nosotros ni inventes porcentajes de facturación: solo estas cifras.
 - Silva Stylo Studio (barbería en Camarma): app propia de citas con recordatorios que sustituyó a Setmore.
 Forma de empezar: auditoría gratuita (llamada de 45 min) en la que decimos qué automatizar primero y cuánto tiempo devuelve. Luego piloto de 2-4 semanas (1.500-4.000 €) y mantenimiento mensual.`;
 
