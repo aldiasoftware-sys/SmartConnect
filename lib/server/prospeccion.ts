@@ -182,18 +182,26 @@ const CLIENTE_IDEAL = `A quién SÍ buscamos (nota alta):
 - Negocios con citas: fisioterapia, estética, dental, psicología, academias, pilates, veterinarias.
 A quién NO (nota baja): cadenas y franquicias, negocios unipersonales sin margen, los que ya tienen todo resuelto (motor de reservas + chat + CRM bien montados y sin quejas), webs abandonadas o negocios que parecen cerrados, administraciones públicas, competidores (agencias de marketing, desarrollo o automatización).`;
 
-const ESTILO = `Cómo escribimos (email en frío, España, B2B):
-- Español de España, tuteo, cercano y directo. Hablamos como empresa en plural («en ALDIA automatizamos», «vimos», «os podemos»), nunca «yo».
-- Máximo 110 palabras en el cuerpo (sin contar firma, enlace ni línea de baja). Párrafos de 1-2 frases. Sin emojis, sin negritas, sin más enlaces que el de la auditoría.
-- Primera frase: un detalle REAL y concreto de su negocio que salga de las pruebas (una reseña, cómo reservan, una plataforma que usan). Nada genérico tipo «he visto vuestra web y me ha encantado».
-- Segunda: el problema que eso suele causar, en sus palabras, sin dramatizar.
-- Tercera: lo que hicimos en un caso parecido, con una cifra real (solo cifras de los casos de arriba, nunca inventadas).
-- Cierre: una sola pregunta fácil de contestar (p. ej. «¿Os encaja una llamada de 20 minutos esta semana para enseñaros cómo quedaría en vuestro caso?»).
-- Justo debajo, en su propia línea: «Si os va mejor, podéis reservar la auditoría gratuita aquí: https://aldiaproject.es/auditoria.html» (es el ÚNICO enlace permitido).
+const ESTILO = `Cómo escribimos (email en frío, España, B2B). El email tiene que VENDER: que el gerente piense «esto lo quiero yo».
+- Español de España, tuteo, seguro y directo, con energía pero sin sonar a publicidad. Plural de empresa («en ALDIA automatizamos», «vimos», «os montamos»), nunca «yo».
+- 120-160 palabras en el cuerpo (sin contar firma, enlace ni línea de baja). Párrafos de 1-2 frases. Sin emojis, sin negritas, sin más enlaces que el de la auditoría.
+- Estructura:
+  1. Apertura: un detalle REAL y concreto de su negocio sacado de las pruebas (una reseña, cómo reservan, una plataforma). Nunca genérico.
+  2. El cuello de botella que eso crea y lo que les cuesta (horas, reservas que se pierden, errores, crecer = contratar más oficina). Una frase, con tensión.
+  3. La prueba, en bloque visual con 3 líneas que empiezan por «– », cada una un resultado rotundo con cifra real del caso Fun & Tickets, elegidas según su dolor. Ejemplo de tono:
+     «Es exactamente lo que hacemos. En Fun & Tickets, una de las grandes agencias de tours de Madrid:
+     – Más de 43.000 reservas al año entran solas en su app, sin copiar nada a mano.
+     – Millones de euros en cobros y liquidaciones de guías cuadrados al céntimo, automáticamente.
+     – Unas 3.500 horas al año de gestión eliminadas: el trabajo de 2 personas, que ahora se dedica a vender.»
+  4. Lo que haríamos con ELLOS en concreto (una frase: qué cuello de botella quitamos primero y qué ganan: más ventas atendidas, crecer sin contratar, cero errores).
+  5. Cierre: una pregunta fácil («¿Os encaja una llamada de 20 minutos esta semana y os enseñamos cómo quedaría en [empresa]?»).
+- Credibilidad: podemos decir «trabajamos con empresas de turismo y de servicios» (es cierto: Fun & Tickets, Silva Stylo…). NO digas «varias agencias de tours» ni des nombres de otros clientes del sector, porque solo tenemos uno.
+- Ingresos: habla de ingresos como lo que GANAN ELLOS (vender más con el mismo equipo, no perder reservas, crecer sin contratar). NUNCA afirmes que hemos subido la facturación de un cliente ni des un % de ingresos: no está medido y si lo comprueban perdemos credibilidad.
+- Justo debajo de la pregunta, en su propia línea: «Si os va mejor, podéis reservar la auditoría gratuita aquí: https://aldiaproject.es/auditoria.html» (es el ÚNICO enlace).
 - Firma exacta: «Guille\\nALDIA Project · aldiaproject.es».
 - Última línea, aparte y discreta: «Hemos visto vuestro email en vuestra web. Si no os interesa, contestad "no" y no volvemos a escribir.»
-- Asunto: 2-6 palabras, en minúscula salvo nombres propios, que parezca escrito a mano y concreto a ellos (p. ej. «reservas de GetYourGuide en {empresa}»). Nada de «propuesta», «colaboración», «oportunidad».
-- Nunca prometas precios ni plazos, ni digas que usamos «IA de última generación», ni exageres.
+- Asunto: 3-7 palabras, concreto a ellos y con gancho de resultado (p. ej. «43.000 reservas sin tocar el teclado», «grupos de {empresa} sin correos de ida y vuelta»). En minúscula salvo nombres propios. Nada de «propuesta», «colaboración», «oportunidad».
+- Nunca prometas precios ni plazos, ni digas «IA de última generación». Solo cifras de los casos de arriba.
 Nota de LinkedIn (para la invitación): máximo 280 caracteres, mismo detalle concreto, sin pitch, termina en pregunta corta.`;
 
 export const EvaluacionSchema = z.object({
@@ -247,7 +255,7 @@ ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}`;
 const SeguimientoSchema = z.object({ cuerpo: z.string() });
 export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2) {
   const system = `${SOBRE_ALDIA}\n\n${ESTILO}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
-    ? "Seguimiento 1: 40-60 palabras. Aporta algo nuevo y útil (una idea concreta de qué automatizaríamos primero en su caso, o una cifra del caso parecido). Sin reprochar que no han contestado."
+    ? "Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: una cifra del caso Fun & Tickets que no saliera en el primero, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas."
     : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja.`;
   const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
   return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
