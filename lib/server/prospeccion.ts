@@ -183,11 +183,12 @@ A quién NO (nota baja): cadenas y franquicias, negocios unipersonales sin marge
 
 const ESTILO = `Cómo escribimos (email en frío, España, B2B):
 - Español de España, tuteo, cercano y directo. Hablamos como empresa en plural («en ALDIA automatizamos», «vimos», «os podemos»), nunca «yo».
-- Máximo 110 palabras en el cuerpo. Párrafos de 1-2 frases. Sin emojis, sin negritas, sin enlaces salvo el de la llamada si se da.
+- Máximo 110 palabras en el cuerpo (sin contar firma, enlace ni línea de baja). Párrafos de 1-2 frases. Sin emojis, sin negritas, sin más enlaces que el de la auditoría.
 - Primera frase: un detalle REAL y concreto de su negocio que salga de las pruebas (una reseña, cómo reservan, una plataforma que usan). Nada genérico tipo «he visto vuestra web y me ha encantado».
 - Segunda: el problema que eso suele causar, en sus palabras, sin dramatizar.
 - Tercera: lo que hicimos en un caso parecido, con una cifra real (solo cifras de los casos de arriba, nunca inventadas).
 - Cierre: una sola pregunta fácil de contestar (p. ej. «¿Os encaja una llamada de 20 minutos esta semana para enseñaros cómo quedaría en vuestro caso?»).
+- Justo debajo, en su propia línea: «Si os va mejor, podéis reservar la auditoría gratuita aquí: https://aldiaproject.es/auditoria.html» (es el ÚNICO enlace permitido).
 - Firma exacta: «Guille\\nALDIA Project · aldiaproject.es».
 - Última línea, aparte y discreta: «Hemos visto vuestro email en vuestra web. Si no os interesa, contestad "no" y no volvemos a escribir.»
 - Asunto: 2-6 palabras, en minúscula salvo nombres propios, que parezca escrito a mano y concreto a ellos (p. ej. «reservas de GetYourGuide en {empresa}»). Nada de «propuesta», «colaboración», «oportunidad».
