@@ -73,12 +73,12 @@ export async function buscarPlaces(env: Env, consulta: string, zona: string, pag
 const CADENAS = /(vivagym|basic-?fit|mcfit|dorsia|vitaldent|sanitas|quir[oó]n|hm hospitales|adeslas|dentix|caser|mapfre|smile ?company|corporaci[oó]n dermoest|centros? ideal|clinicas? baviera|fisiogestion|bodyfit|kiwoko|tiendanimal|anicura|getyourguide|civitatis|viator|tripadvisor|city ?sightseeing|juli[aà] travel|hop.?on)/i;
 /** Clientes y empresas propias: nunca se les escribe. */
 const PROPIOS = /(fun ?(and|&|y) ?tickets|funandtickets|silva ?stylo|aldiaproject|aldia project)/i;
-export function descarteRapido(p: Place): string | null {
+export function descarteRapido(p: Place, minResenas = 15): string | null {   // B2B tiene pocas reseñas en Google: el cron pasa 3
   if (p.businessStatus && p.businessStatus !== "OPERATIONAL") return "No está operativo";
   if (!p.websiteUri) return "Sin web (no hay de dónde sacar email ni señales)";
   if (PROPIOS.test(`${p.displayName?.text} ${p.websiteUri}`)) return "Es cliente o empresa nuestra";
   if (CADENAS.test(`${p.displayName?.text} ${p.websiteUri}`)) return "Cadena o franquicia";
-  if ((p.userRatingCount || 0) < 15) return "Muy pocas reseñas (negocio muy pequeño o nuevo)";
+  if ((p.userRatingCount || 0) < minResenas) return "Muy pocas reseñas (negocio muy pequeño o nuevo)";
   if (/(facebook|instagram|linktr\.ee|wa\.me|google\.com|business\.site)/i.test(p.websiteUri)) return "Sin web propia";
   return null;
 }
@@ -98,6 +98,15 @@ export type Auditoria = {
 const TECH: [string, RegExp][] = [
   ["WordPress", /wp-content|wordpress/i], ["Wix", /wix\.com|wixstatic/i], ["Squarespace", /squarespace/i], ["Shopify", /cdn\.shopify|shopify/i],
   ["Webflow", /webflow/i], ["Jimdo", /jimdo/i], ["Google Sites", /sites\.google/i], ["Next.js", /__next/i], ["WooCommerce", /woocommerce/i],
+  // software de gestión (si lo nombran, hay procesos internos que conectar)
+  ["SAP", /\bSAP\b/], ["Navision / Business Central", /navision|business central|dynamics 365/i], ["Sage", /\bsage\b/i], ["A3", /\ba3 ?(erp|innuva|asesor|nom)/i],
+  ["Holded", /holded/i], ["Odoo", /odoo/i], ["Salesforce", /salesforce/i], ["HubSpot", /hubspot/i], ["Zoho", /zoho/i], ["Factorial", /factorial/i],
+  ["Área de clientes", /(área|portal|zona) (de )?clientes|acceso clientes|client(e)? login/i],
+  // señales de tamaño
+  ["Ofertas de empleo", /trabaja con nosotros|únete a nuestro equipo|ofertas de empleo|careers|empleo/i],
+  ["Varias sedes", /delegaciones|nuestras sedes|oficinas en|centros en|sucursales|almacenes en/i],
+  ["Flota / técnicos", /flota|furgonetas|camiones|técnicos propios|equipo técnico|cuadrillas/i],
+  ["Certificación ISO", /iso ?9001|iso ?14001/i],
 ];
 const RESERVAS: [string, RegExp][] = [
   ["Bokun", /bokun/i], ["FareHarbor", /fareharbor/i], ["Rezdy", /rezdy/i], ["TuriTop", /turitop/i], ["Regiondo", /regiondo/i],
@@ -139,9 +148,9 @@ export async function auditarWeb(web: string): Promise<Auditoria> {
   const host = dominioDe(home.url);
   const internas = Array.from(new Set(hrefs.map((h) => { try { return new URL(h, home.url).toString(); } catch { return ""; } })
     .filter((u) => u && dominioDe(u) === host)));
-  const utiles = internas.filter((u) => /contact|contacto|reserv|book|cita|precio|tarifa|sobre|nosotros|about|equipo/i.test(u));
+  const utiles = internas.filter((u) => /contact|contacto|reserv|book|cita|precio|tarifa|sobre|nosotros|about|equipo|empresa|quienes|servicios|trabaja|empleo|sedes|delegaciones/i.test(u));
   const ordenadas = [...utiles.filter((u) => /contact/i.test(u)), ...utiles.filter((u) => /reserv|book|cita/i.test(u)), ...utiles].filter((u, i, a) => a.indexOf(u) === i);
-  for (const u of ordenadas.slice(0, 2)) { const p = await bajar(u, 6000); if (p) { htmls.push(p.html); paginas.push(p.url); } }
+  for (const u of ordenadas.slice(0, 3)) { const p = await bajar(u, 6000); if (p) { htmls.push(p.html); paginas.push(p.url); } }
   const todo = htmls.join("\n");
   const mailtos = Array.from(todo.matchAll(/mailto:([^"'?\s>]+)/gi)).map((m) => decodeURIComponent(m[1]));
   const emails = Array.from(new Set([...mailtos, ...(limpiaHtml(todo).match(EMAIL_RX) || [])].map((e) => e.toLowerCase().trim().replace(/[.,;:]+$/, ""))))
@@ -164,8 +173,9 @@ export const anthropic = (env: Env) => new Anthropic({ apiKey: env.ANTHROPIC_API
 
 const SOBRE_ALDIA = `ALDIA Project (aldiaproject.es) es un estudio español de automatización e IA para pymes. Equipo pequeño: Guille y Millán.
 Qué hacemos:
-- Automatización con IA: reservas, facturas, cobros, pedidos, citas y emails que pasan solos entre herramientas (n8n, Supabase, Claude).
-- Agentes y chatbots: atienden 24/7 en web, WhatsApp o Telegram, responden precios/horarios, cualifican y reservan.
+- Automatización de procesos internos con IA: pedidos que entran solos en el ERP, facturas y albaranes leídos y contabilizados, cobros conciliados, partes de trabajo y firmas en el móvil, planificación de rutas, técnicos o turnos, presupuestos en minutos, informes que se hacen solos; conectamos las herramientas que ya usan (ERP, CRM, Excel, email, plataformas) sin cambiarlas (n8n, Supabase, Claude).
+- Paneles de dirección: todos los datos de la empresa en un sitio, en tiempo real, con alertas y un asistente que responde preguntas sobre sus datos.
+- Agentes y chatbots: atienden 24/7 en web, WhatsApp o Telegram, conectados a sus sistemas (consultan pedidos, stock, agenda) y registran lo que hacen.
 - Apps a medida: paneles internos, portales de cliente, partes de trabajo en el móvil, datos centralizados.
 - Webs que convierten: rápidas, con SEO técnico y formularios conectados a CRM o WhatsApp.
 - SaaS: construimos productos de suscripción completos.
@@ -176,12 +186,12 @@ Casos reales:
 - Silva Stylo Studio (barbería en Camarma): app propia de citas con recordatorios que sustituyó a Setmore.
 Forma de empezar: auditoría gratuita (llamada de 45 min) en la que decimos qué automatizar primero y cuánto tiempo devuelve. Luego piloto de 2-4 semanas (1.500-4.000 €) y mantenimiento mensual.`;
 
-const CLIENTE_IDEAL = `A quién SÍ buscamos (nota alta):
-- Pymes independientes de 3 a 50 personas, con dueño o gerente accesible, que facturan lo bastante para pagar 1.500-4.000 € (señales: muchas reseñas, varias sedes o servicios, equipo en la web, precios medios/altos).
-- Dolor operativo visible: reservas o citas por teléfono/email/formulario, varias plataformas sin unificar (OTAs, Doctoralia, Treatwell…), WhatsApp atendido a mano, reseñas que se quejan de que no contestan o de errores con reservas, formularios que no llevan a nada, procesos en papel o Excel, ofertas de empleo de administrativo/recepción.
-- Turismo y actividades: operadores de tours, excursiones, turismo activo, escape rooms, experiencias. Encajan muy bien si venden en GetYourGuide/Viator/Civitatis (el caso F&T es idéntico).
-- Negocios con citas: fisioterapia, estética, dental, psicología, academias, pilates, veterinarias.
-A quién NO (nota baja): cadenas y franquicias, negocios unipersonales sin margen, los que ya tienen todo resuelto (motor de reservas + chat + CRM bien montados y sin quejas), webs abandonadas o negocios que parecen cerrados, administraciones públicas, competidores (agencias de marketing, desarrollo o automatización).`;
+const CLIENTE_IDEAL = `A quién SÍ buscamos (nota alta): empresas que se puedan permitir un proyecto serio y que lo NECESITEN por dentro.
+- Tamaño: de unas 10 a 250 personas, con gerencia o dirección accesible y facturación de cientos de miles a decenas de millones. Señales: equipo o departamentos en la web, varias sedes o delegaciones, flota o técnicos, ofertas de empleo (sobre todo administrativo, operaciones, atención al cliente), clientes empresa, certificaciones ISO, muchos servicios o productos, años de trayectoria.
+- Necesidad INTERNA (lo que más puntúa): procesos que hoy pasan a mano entre personas y programas: pedidos que llegan por email/teléfono y se teclean en el ERP, facturas y albaranes que se pican, partes de trabajo en papel, planificación de rutas, técnicos o turnos en Excel, presupuestos que tardan días, cobros y conciliaciones a mano, stock que no cuadra, datos repartidos en 4 herramientas sin un panel de dirección, liquidaciones o comisiones calculadas en hojas de cálculo, informes que alguien monta cada lunes.
+- Atención al cliente automática (chatbot, WhatsApp) solo suma si va CONECTADA a esos procesos internos; por sí sola no justifica nota alta.
+- Sectores que encajan muy bien: transporte y logística, distribución y mayoristas, instalaciones y mantenimiento, construcción y reformas, limpieza y servicios a empresas, seguridad, eventos y catering, formación, asesorías y gestorías, inmobiliarias con gestión de alquileres, alquiler de maquinaria, fabricación ligera, y en turismo los operadores grandes (excursiones, receptivos, DMC, turismo activo con equipo) que venden en GetYourGuide/Viator/Civitatis (el caso F&T es idéntico).
+A quién NO (nota máx. 55): negocios de menos de ~10 personas (una clínica de barrio, un estudio, un autónomo), cadenas y franquicias, quienes solo necesitarían un chatbot o una web, los que ya tienen todo integrado y sin quejas, webs abandonadas, administraciones públicas, competidores (agencias de marketing, desarrollo o automatización).`;
 
 const ESTILO_BASE = `Cómo escribimos (email en frío, España, B2B). El email tiene que VENDER: que el gerente piense «esto lo quiero yo».
 - 100 % PERSONALIZADO: salvo la firma, el enlace y la línea de baja, ninguna frase puede servir igual para otra empresa. Usa su nombre, sus servicios, su zona, sus herramientas, lo que dicen sus clientes. Si una frase se puede copiar a otro email, reescríbela.
@@ -208,12 +218,12 @@ const PRUEBA_TURISMO = `La prueba, en bloque visual con 3 líneas que empiezan p
      – Millones de euros en cobros y liquidaciones de guías cuadrados al céntimo, automáticamente.
      – Unas 3.500 horas al año de gestión eliminadas: el trabajo de 2 personas, que ahora se dedica a vender.»`;
 
-const PRUEBA_OTROS = `Cómo lo resolveríamos EN SU NEGOCIO, en bloque visual con 3 líneas que empiezan por «– », con el vocabulario de su sector (pacientes, sesiones, alumnos, clientes, citas…). Cada línea es una pieza concreta que montaríamos y lo que les da. PROHIBIDO mencionar Fun & Tickets, turismo, tours, reservas de agencias o cualquier cliente de otro sector, y PROHIBIDO dar cifras de resultados (no tenemos casos medidos en su sector). Cada pieza tiene que salir de lo que hemos visto en SU web o reseñas (su forma de reservar, sus servicios, sus quejas). El ejemplo es solo de tono para una clínica, NO lo copies:
-     «Es justo lo que montamos para negocios que viven de la agenda:
-     – Citas online conectadas a vuestra agenda real, sin llamadas ni huecos duplicados.
-     – Recordatorios automáticos por WhatsApp y reprogramación en un clic, para que no se pierdan sesiones.
-     – Un asistente que contesta 24 h precios, horarios y dudas, y deja la cita hecha.»
-  Puedes decir, porque es verdad, que ya tenemos en producción una app de citas propia con recordatorios para un negocio local (sin nombrarlo ni dar cifras).`;
+const PRUEBA_OTROS = `Cómo lo resolveríamos EN SU EMPRESA, en bloque visual con 3 líneas que empiezan por «– », con el vocabulario de su sector (pedidos, albaranes, obras, rutas, técnicos, alumnos…). Cada línea es una pieza concreta de su OPERACIÓN INTERNA que automatizaríamos y lo que les da (horas, errores, control, velocidad). Como mucho una de las tres puede ser de atención al cliente, y solo si va conectada a sus sistemas. PROHIBIDO mencionar Fun & Tickets, turismo, tours o cualquier cliente de otro sector, y PROHIBIDO dar cifras de resultados (no tenemos casos medidos en su sector). Cada pieza tiene que salir de lo que hemos visto en SU web (sus servicios, su forma de trabajar, su software, sus ofertas de empleo). El ejemplo es solo de tono para una distribuidora, NO lo copies:
+     «Es justo lo que montamos por dentro de empresas como la vuestra:
+     – Los pedidos que os llegan por email y WhatsApp entran solos en el ERP, sin teclearlos, y el cliente recibe la confirmación al momento.
+     – Albaranes y facturas de proveedor leídos y cuadrados con los pedidos, con aviso solo cuando algo no coincide.
+     – Un panel de dirección con ventas, márgenes y stock por almacén en tiempo real, sin esperar al informe del lunes.»
+  NO digas que esas piezas concretas «ya funcionan en producción» ni «ya lo tenemos en producción»: son lo que montaríamos para ellos. Como mucho: «es el tipo de sistema que montamos por dentro de empresas» (verdad, sin nombres ni cifras).`;
 
 /** Reglas de redacción según el sector del lead: el caso Fun & Tickets solo se cuenta a turismo. */
 export const esTurismo = (sector?: string | null) => (sector || "").toLowerCase() === "turismo";

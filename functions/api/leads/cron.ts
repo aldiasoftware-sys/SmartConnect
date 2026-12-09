@@ -64,7 +64,7 @@ async function buscar(ctx: Ctx) {
       if (d) vistos.add(d);
       return true;
     }).map((p) => {
-      const motivo = descarteRapido(p);
+      const motivo = descarteRapido(p, busqueda!.sector === "turismo" ? 15 : 3);
       if (motivo) descartados++; else nuevos++;
       return {
         fuente: "google_maps", place_id: p.id, empresa: p.displayName?.text || "?", sector: busqueda!.sector, tipo: p.primaryTypeDisplayName?.text || busqueda!.consulta,
