@@ -1,0 +1,456 @@
+// ALDIA LEADS · motor de captación (09-12-2026). Lo usan las funciones de functions/api/leads/*.
+// Buscar (Google Places) → auditar su web → Claude puntúa 0-100 y redacta → Telegram para aprobar → Gmail envía.
+// Aquí viven todas las claves: nunca llegan al navegador.
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { Env as NlEnv, db } from "./nl";
+
+export type Env = NlEnv & {
+  ANTHROPIC_API_KEY?: string;
+  GOOGLE_PLACES_KEY?: string;
+  GMAIL_CLIENT_ID?: string;
+  GMAIL_CLIENT_SECRET?: string;
+  GMAIL_REFRESH_TOKEN?: string;
+  /** Nombre que ve el cliente en el «De:» (por defecto «Guille · ALDIA Project») */
+  LEADS_FROM_NAME?: string;
+  LEADS_TELEGRAM_TOKEN?: string;
+  /** chat_id de quien aprueba (varios separados por comas: el primero recibe las tarjetas) */
+  LEADS_TELEGRAM_CHAT?: string;
+  /** secreto compartido con n8n (cabecera x-leads-secret) y con el webhook de Telegram */
+  LEADS_SECRET?: string;
+  /** enlace para reservar la llamada (Google Calendar / Cal.com); si falta, se propone la auditoría de la web */
+  LEADS_CALENDAR_URL?: string;
+  /** tarjetas nuevas al día como mucho (por defecto 15) */
+  LEADS_LIMITE_DIA?: string;
+};
+export type Ctx = { request: Request; env: Env };
+
+export const MODEL = "claude-opus-5-5";
+export const NOTA_MINIMA = 70;
+export const limiteDia = (env: Env) => Number(env.LEADS_LIMITE_DIA || 15);
+export const AUDITORIA_URL = "https://aldiaproject.es/auditoria.html";
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36";
+
+export type Lead = {
+  id: string; empresa: string; sector: string | null; tipo: string | null; ciudad: string | null; direccion: string | null;
+  web: string | null; dominio: string | null; telefono: string | null; whatsapp: string | null; email: string | null; emails: string[];
+  linkedin_url: string | null; contacto_nombre: string | null; rating: number | null; resenas: number | null; nota: number | null;
+  motivo: string | null; senales: { senal: string; prueba: string }[]; servicio: string | null; gancho: string | null;
+  etapa: string; gmail_thread_id: string | null; ultimo_envio: string | null; seguimientos: number; auditoria: Auditoria | null;
+  valor_estimado: number | null; notas: string | null;
+};
+export type Mensaje = {
+  id: string; lead_id: string; canal: string; direccion: string; tipo: string | null; asunto: string | null; cuerpo: string;
+  estado: string; clasificacion: string | null; gmail_message_id: string | null; telegram_msg_id: number | null; created_at: string;
+};
+
+// =====================================================================
+// 1. Google Places (Text Search New)
+// =====================================================================
+export type Place = {
+  id: string; displayName?: { text: string }; formattedAddress?: string; websiteUri?: string; nationalPhoneNumber?: string;
+  internationalPhoneNumber?: string; rating?: number; userRatingCount?: number; primaryTypeDisplayName?: { text: string };
+  businessStatus?: string; reviews?: { rating?: number; text?: { text: string }; relativePublishTimeDescription?: string }[];
+};
+
+export async function buscarPlaces(env: Env, consulta: string, zona: string, pageToken?: string | null) {
+  if (!env.GOOGLE_PLACES_KEY) throw new Error("Falta GOOGLE_PLACES_KEY");
+  const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", "x-goog-api-key": env.GOOGLE_PLACES_KEY,
+      "x-goog-fieldmask": "places.id,places.displayName,places.formattedAddress,places.websiteUri,places.nationalPhoneNumber,places.internationalPhoneNumber,places.rating,places.userRatingCount,places.primaryTypeDisplayName,places.businessStatus,places.reviews,nextPageToken",
+    },
+    body: JSON.stringify({ textQuery: `${consulta} en ${zona}`, languageCode: "es", regionCode: "ES", pageSize: 20, ...(pageToken ? { pageToken } : {}) }),
+  });
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Places ${res.status}: ${j?.error?.message || ""}`.slice(0, 300));
+  return { places: (j.places || []) as Place[], next: (j.nextPageToken as string) || null };
+}
+
+/** Descarte rápido sin gastar IA: cerrados, sin web, cadenas y franquicias, muy pocas reseñas. */
+const CADENAS = /(vivagym|basic-?fit|mcfit|dorsia|vitaldent|sanitas|quir[oó]n|hm hospitales|adeslas|dentix|caser|mapfre|smile ?company|corporaci[oó]n dermoest|centros? ideal|clinicas? baviera|fisiogestion|bodyfit|kiwoko|tiendanimal|anicura|getyourguide|civitatis|viator|tripadvisor|city ?sightseeing|juli[aà] travel|hop.?on)/i;
+/** Clientes y empresas propias: nunca se les escribe. */
+const PROPIOS = /(fun ?(and|&|y) ?tickets|funandtickets|silva ?stylo|aldiaproject|aldia project)/i;
+export function descarteRapido(p: Place): string | null {
+  if (p.businessStatus && p.businessStatus !== "OPERATIONAL") return "No está operativo";
+  if (!p.websiteUri) return "Sin web (no hay de dónde sacar email ni señales)";
+  if (PROPIOS.test(`${p.displayName?.text} ${p.websiteUri}`)) return "Es cliente o empresa nuestra";
+  if (CADENAS.test(`${p.displayName?.text} ${p.websiteUri}`)) return "Cadena o franquicia";
+  if ((p.userRatingCount || 0) < 15) return "Muy pocas reseñas (negocio muy pequeño o nuevo)";
+  if (/(facebook|instagram|linktr\.ee|wa\.me|google\.com|business\.site)/i.test(p.websiteUri)) return "Sin web propia";
+  return null;
+}
+
+export const dominioDe = (url?: string | null) => {
+  try { return url ? new URL(url).hostname.replace(/^www\./, "").toLowerCase() : null; } catch { return null; }
+};
+
+// =====================================================================
+// 2. Auditoría de su web (sin IA: texto, emails, tecnología, señales)
+// =====================================================================
+export type Auditoria = {
+  url: string; ok: boolean; titulo: string; texto: string; emails: string[]; telefonos: string[]; whatsapp: string | null;
+  linkedin: string | null; instagram: string | null; tecnologia: string[]; reservas: string[]; chat: string[]; paginas: string[]; error?: string; resenasGoogle?: string[];
+};
+
+const TECH: [string, RegExp][] = [
+  ["WordPress", /wp-content|wordpress/i], ["Wix", /wix\.com|wixstatic/i], ["Squarespace", /squarespace/i], ["Shopify", /cdn\.shopify|shopify/i],
+  ["Webflow", /webflow/i], ["Jimdo", /jimdo/i], ["Google Sites", /sites\.google/i], ["Next.js", /__next/i], ["WooCommerce", /woocommerce/i],
+];
+const RESERVAS: [string, RegExp][] = [
+  ["Bokun", /bokun/i], ["FareHarbor", /fareharbor/i], ["Rezdy", /rezdy/i], ["TuriTop", /turitop/i], ["Regiondo", /regiondo/i],
+  ["Checkfront", /checkfront/i], ["Peek", /peek\.com|peekpro/i], ["Bookeo", /bookeo/i], ["Trekksoft", /trekksoft/i], ["Xola", /xola/i],
+  ["Civitatis (widget)", /civitatis/i], ["GetYourGuide (widget)", /getyourguide/i], ["Viator (widget)", /viator\.com/i], ["Ventrata", /ventrata/i],
+  ["Doctoralia", /doctoralia/i], ["Clinic Cloud", /cliniccloud/i], ["Setmore", /setmore/i], ["Calendly", /calendly/i], ["Booksy", /booksy/i],
+  ["Treatwell", /treatwell/i], ["Fresha", /fresha/i], ["Reservio", /reservio/i], ["SimplyBook", /simplybook/i], ["Acuity", /acuityscheduling/i],
+  ["Timp", /timp\.pro|gettimp/i], ["Bewe", /bewe\.(io|co)/i], ["Gesden", /gesden/i], ["Koibox", /koibox/i], ["Flowww", /flowww/i],
+  ["Mindbody", /mindbody/i], ["Deporsite", /deporsite/i], ["Stripe", /js\.stripe\.com/i], ["Redsys", /redsys|sis\.redsys/i], ["Escape room (motor)", /escapeall|bookingkit|erbooking/i],
+];
+const CHAT: [string, RegExp][] = [
+  ["Tidio", /tidio/i], ["Crisp", /crisp\.chat/i], ["Intercom", /intercom/i], ["Tawk", /tawk\.to/i], ["ManyChat", /manychat/i],
+  ["Zendesk", /zdassets|zendesk/i], ["HubSpot", /hs-scripts|hubspot/i], ["Joinchat (WhatsApp)", /joinchat|wa\.me|api\.whatsapp/i],
+  ["Chatbot IA", /botpress|voiceflow|chatbase|landbot|dialogflow|typebot/i],
+];
+
+const EMAIL_RX = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+const EMAIL_MALO = /(\.(png|jpe?g|gif|webp|svg)$|sentry|wixpress|example\.|domain\.|email\.com$|tuemail|youremail|@sentry|godaddy|cloudflare|@2x|u00)/i;
+const limpiaHtml = (h: string) => h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>|<svg[\s\S]*?<\/svg>/gi, " ")
+  .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section)>/gi, "\n").replace(/<[^>]+>/g, " ")
+  .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#?\w+;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
+
+async function bajar(url: string, ms = 8000): Promise<{ html: string; url: string } | null> {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html", "accept-language": "es-ES,es" }, redirect: "follow", signal: ctl.signal });
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("html")) return null;
+    return { html: (await r.text()).slice(0, 400_000), url: r.url };
+  } catch { return null; } finally { clearTimeout(t); }
+}
+
+/** Lee la portada y hasta 2 páginas útiles (contacto, reservas, precios). Máximo 3 peticiones. */
+export async function auditarWeb(web: string): Promise<Auditoria> {
+  const base: Auditoria = { url: web, ok: false, titulo: "", texto: "", emails: [], telefonos: [], whatsapp: null, linkedin: null, instagram: null, tecnologia: [], reservas: [], chat: [], paginas: [] };
+  const home = await bajar(web);
+  if (!home) return { ...base, error: "La web no responde o no es HTML" };
+  const htmls = [home.html]; const paginas = [home.url];
+  const hrefs = Array.from(home.html.matchAll(/href=["']([^"'#]+)["']/gi)).map((m) => m[1]);
+  const host = dominioDe(home.url);
+  const internas = Array.from(new Set(hrefs.map((h) => { try { return new URL(h, home.url).toString(); } catch { return ""; } })
+    .filter((u) => u && dominioDe(u) === host)));
+  const utiles = internas.filter((u) => /contact|contacto|reserv|book|cita|precio|tarifa|sobre|nosotros|about|equipo/i.test(u));
+  const ordenadas = [...utiles.filter((u) => /contact/i.test(u)), ...utiles.filter((u) => /reserv|book|cita/i.test(u)), ...utiles].filter((u, i, a) => a.indexOf(u) === i);
+  for (const u of ordenadas.slice(0, 2)) { const p = await bajar(u, 6000); if (p) { htmls.push(p.html); paginas.push(p.url); } }
+  const todo = htmls.join("\n");
+  const mailtos = Array.from(todo.matchAll(/mailto:([^"'?\s>]+)/gi)).map((m) => decodeURIComponent(m[1]));
+  const emails = Array.from(new Set([...mailtos, ...(limpiaHtml(todo).match(EMAIL_RX) || [])].map((e) => e.toLowerCase().trim().replace(/[.,;:]+$/, ""))))
+    .filter((e) => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) && !EMAIL_MALO.test(e)).slice(0, 8);
+  const wa = todo.match(/(?:wa\.me\/|api\.whatsapp\.com\/send\?phone=)(\+?\d{8,15})/i);
+  const tels = Array.from(new Set((limpiaHtml(todo).match(/(?:\+34[\s.]?)?[6789]\d{2}[\s.]?\d{2,3}[\s.]?\d{2,3}[\s.]?\d{0,3}/g) || []).map((t) => t.replace(/[\s.]/g, "")).filter((t) => t.length >= 9))).slice(0, 4);
+  const li = todo.match(/https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/(?:company|in)\/[^"'\s<>?]+/i);
+  const ig = todo.match(/https?:\/\/(?:www\.)?instagram\.com\/[^"'\s<>?/]+/i);
+  const titulo = (home.html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || "").trim().slice(0, 160);
+  const texto = htmls.map((h, i) => `--- ${paginas[i]} ---\n${limpiaHtml(h).slice(0, i === 0 ? 4500 : 2500)}`).join("\n\n");
+  const hits = (list: [string, RegExp][]) => list.filter(([, rx]) => rx.test(todo)).map(([n]) => n);
+  return { ...base, url: home.url, ok: true, titulo, texto, emails, telefonos: tels, whatsapp: wa ? wa[1] : null, linkedin: li ? li[0] : null,
+    instagram: ig ? ig[0] : null, tecnologia: hits(TECH), reservas: hits(RESERVAS), chat: hits(CHAT), paginas };
+}
+
+// =====================================================================
+// 3. Claude: puntuar y redactar
+// =====================================================================
+export const anthropic = (env: Env) => new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1 });
+
+const SOBRE_ALDIA = `ALDIA Project (aldiaproject.es) es un estudio español de automatización e IA para pymes. Equipo pequeño: Guille y Millán.
+Qué hacemos:
+- Automatización con IA: reservas, facturas, cobros, pedidos, citas y emails que pasan solos entre herramientas (n8n, Supabase, Claude).
+- Agentes y chatbots: atienden 24/7 en web, WhatsApp o Telegram, responden precios/horarios, cualifican y reservan.
+- Apps a medida: paneles internos, portales de cliente, partes de trabajo en el móvil, datos centralizados.
+- Webs que convierten: rápidas, con SEO técnico y formularios conectados a CRM o WhatsApp.
+- SaaS: construimos productos de suscripción completos.
+Casos reales:
+- Fun & Tickets (agencia de tours en Madrid): las reservas de GetYourGuide, Viator, Tripadvisor, Headout y Civitatis entran solas en su app vía Bokun, unas 150 al día, 99,96 % sin errores, unas 5 h al día de trabajo manual menos; además liquidaciones de guías al céntimo y reseñas de todas las plataformas en un panel.
+- Silva Stylo Studio (barbería en Camarma): app propia de citas con recordatorios que sustituyó a Setmore.
+Forma de empezar: auditoría gratuita (llamada de 45 min) en la que decimos qué automatizar primero y cuánto tiempo devuelve. Luego piloto de 2-4 semanas (1.500-4.000 €) y mantenimiento mensual.`;
+
+const CLIENTE_IDEAL = `A quién SÍ buscamos (nota alta):
+- Pymes independientes de 3 a 50 personas, con dueño o gerente accesible, que facturan lo bastante para pagar 1.500-4.000 € (señales: muchas reseñas, varias sedes o servicios, equipo en la web, precios medios/altos).
+- Dolor operativo visible: reservas o citas por teléfono/email/formulario, varias plataformas sin unificar (OTAs, Doctoralia, Treatwell…), WhatsApp atendido a mano, reseñas que se quejan de que no contestan o de errores con reservas, formularios que no llevan a nada, procesos en papel o Excel, ofertas de empleo de administrativo/recepción.
+- Turismo y actividades: operadores de tours, excursiones, turismo activo, escape rooms, experiencias. Encajan muy bien si venden en GetYourGuide/Viator/Civitatis (el caso F&T es idéntico).
+- Negocios con citas: fisioterapia, estética, dental, psicología, academias, pilates, veterinarias.
+A quién NO (nota baja): cadenas y franquicias, negocios unipersonales sin margen, los que ya tienen todo resuelto (motor de reservas + chat + CRM bien montados y sin quejas), webs abandonadas o negocios que parecen cerrados, administraciones públicas, competidores (agencias de marketing, desarrollo o automatización).`;
+
+const ESTILO = `Cómo escribimos (email en frío, España, B2B):
+- Español de España, tuteo, cercano y directo. Hablamos como empresa en plural («en ALDIA automatizamos», «vimos», «os podemos»), nunca «yo».
+- Máximo 110 palabras en el cuerpo. Párrafos de 1-2 frases. Sin emojis, sin negritas, sin enlaces salvo el de la llamada si se da.
+- Primera frase: un detalle REAL y concreto de su negocio que salga de las pruebas (una reseña, cómo reservan, una plataforma que usan). Nada genérico tipo «he visto vuestra web y me ha encantado».
+- Segunda: el problema que eso suele causar, en sus palabras, sin dramatizar.
+- Tercera: lo que hicimos en un caso parecido, con una cifra real (solo cifras de los casos de arriba, nunca inventadas).
+- Cierre: una sola pregunta fácil de contestar (p. ej. «¿Os encaja una llamada de 20 minutos esta semana para enseñaros cómo quedaría en vuestro caso?»).
+- Firma exacta: «Guille\\nALDIA Project · aldiaproject.es».
+- Última línea, aparte y discreta: «Hemos visto vuestro email en vuestra web. Si no os interesa, contestad "no" y no volvemos a escribir.»
+- Asunto: 2-6 palabras, en minúscula salvo nombres propios, que parezca escrito a mano y concreto a ellos (p. ej. «reservas de GetYourGuide en {empresa}»). Nada de «propuesta», «colaboración», «oportunidad».
+- Nunca prometas precios ni plazos, ni digas que usamos «IA de última generación», ni exageres.
+Nota de LinkedIn (para la invitación): máximo 280 caracteres, mismo detalle concreto, sin pitch, termina en pregunta corta.`;
+
+export const EvaluacionSchema = z.object({
+  nota: z.number().int().min(0).max(100).describe("Encaje con ALDIA de 0 a 100. 70 o más = merece escribirles."),
+  motivo: z.string().describe("Una frase: por qué esa nota."),
+  senales: z.array(z.object({ senal: z.string(), prueba: z.string().describe("Cita o dato literal de la web o de una reseña") })).describe("De 0 a 5 señales de dolor con su prueba."),
+  servicio: z.enum(["automatizacion", "agentes", "apps", "webs", "saas"]).describe("Lo primero que les ofreceríamos."),
+  valor_estimado: z.number().describe("Euros estimados del primer proyecto (piloto)."),
+  email_elegido: z.string().nullable().describe("El mejor email de la lista para escribir (de la empresa, mejor gerencia/info que reservas); null si no hay."),
+  contacto_nombre: z.string().nullable().describe("Nombre de pila del dueño/gerente si aparece en la web; null si no."),
+  gancho: z.string().describe("El detalle concreto con el que abrimos el email."),
+  asunto: z.string().nullable().describe("Solo si nota >= 70."),
+  cuerpo: z.string().nullable().describe("Solo si nota >= 70: email completo con saludo, cuerpo, firma y línea de baja."),
+  linkedin: z.string().nullable().describe("Solo si nota >= 70: nota de invitación de LinkedIn."),
+});
+export type Evaluacion = z.infer<typeof EvaluacionSchema>;
+
+async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, user: string, effort: "low" | "medium" | "high" = "medium"): Promise<z.infer<T>> {
+  const msg = await anthropic(env).beta.messages.parse({
+    model: MODEL, max_tokens: 8000,
+    betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+    output_config: { effort, format: betaZodOutputFormat(schema) },
+    messages: [{ role: "user", content: user }],
+  } as any);
+  if (msg.stop_reason === "refusal") throw new Error("Claude no quiso responder a esta petición");
+  if (!msg.parsed_output) throw new Error(`Respuesta de Claude sin formato (${msg.stop_reason})`);
+  return msg.parsed_output as z.infer<T>;
+}
+
+export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[]): Promise<Evaluacion> {
+  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${CLIENTE_IDEAL}\n\n${ESTILO}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
+  const user = `EMPRESA: ${lead.empresa}
+Sector buscado: ${lead.sector} · Tipo en Google: ${lead.tipo || "?"} · Zona: ${lead.ciudad || "?"}
+Google: ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas
+Web: ${a.url} · Título: ${a.titulo}
+Tecnología detectada: ${a.tecnologia.join(", ") || "nada reconocible"}
+Motor de reservas/citas/pagos detectado: ${a.reservas.join(", ") || "ninguno"}
+Chat/WhatsApp en la web: ${a.chat.join(", ") || "ninguno"}${a.whatsapp ? ` (WhatsApp ${a.whatsapp})` : ""}
+Emails encontrados: ${a.emails.join(", ") || "ninguno"}
+LinkedIn: ${a.linkedin || "no"} · Instagram: ${a.instagram || "no"}
+
+RESEÑAS RECIENTES DE GOOGLE:
+${resenas.length ? resenas.map((r) => `- ${r}`).join("\n") : "(sin reseñas de texto)"}
+
+TEXTO DE SU WEB:
+${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}`;
+  return parse(env, EvaluacionSchema, system, user, "medium");
+}
+
+const SeguimientoSchema = z.object({ cuerpo: z.string() });
+export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2) {
+  const system = `${SOBRE_ALDIA}\n\n${ESTILO}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
+    ? "Seguimiento 1: 40-60 palabras. Aporta algo nuevo y útil (una idea concreta de qué automatizaríamos primero en su caso, o una cifra del caso parecido). Sin reprochar que no han contestado."
+    : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja.`;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
+  return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
+}
+
+export const RespuestaSchema = z.object({
+  clasificacion: z.enum(["interesado", "pregunta", "mas_adelante", "no", "baja", "automatico"]),
+  resumen: z.string().describe("Qué dice el cliente, en una frase."),
+  etapa: z.enum(["respondio", "reunion", "perdido", "baja"]).describe("reunion solo si ya ha aceptado una fecha concreta."),
+  cuerpo: z.string().nullable().describe("Respuesta propuesta (null si es baja, automático o un no rotundo)."),
+  whatsapp: z.string().nullable().describe("Teléfono móvil si lo ha dado, en formato 34XXXXXXXXX; si no, null."),
+  proxima_accion: z.string().describe("Qué tenemos que hacer nosotros ahora, en 6-10 palabras."),
+});
+export async function analizarRespuesta(env: Env, lead: Lead, historial: Mensaje[], entrante: string) {
+  const cal = env.LEADS_CALENDAR_URL ? `Para agendar, ofrece este enlace: ${env.LEADS_CALENDAR_URL}` : `Para agendar, propón dos huecos concretos (mañana o pasado, 10:00 o 17:00) o que reserven en ${AUDITORIA_URL}.`;
+  const system = `${SOBRE_ALDIA}\n\nUn posible cliente ha contestado a nuestro email. Clasifica su respuesta y redacta la nuestra.\nReglas de la respuesta: español de España, tuteo, plural de empresa, breve (máximo 90 palabras), contesta exactamente lo que pregunta, sin presionar. Objetivo: una llamada de 20-45 min (auditoría gratuita). ${cal}\nSi pregunta precio: depende del alcance; la auditoría es gratis y tras ella damos precio cerrado; como referencia, los pilotos suelen ir de 1.500 a 4.000 €.\nSi dice «más adelante»: agradece y pregunta si le escribimos en 2-3 meses.\nSi dice que no o pide la baja: cuerpo null (no se contesta salvo un no educado, en cuyo caso cuerpo = una línea de agradecimiento).\nFirma: «Guille\\nALDIA Project».`;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\n\nHilo:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion === "saliente" ? "NOSOTROS" : "ELLOS"}] ${m.cuerpo}`).join("\n---\n")}\n\nNUEVA RESPUESTA DE ELLOS:\n${entrante}`;
+  return parse(env, RespuestaSchema, system, user, "medium");
+}
+
+// =====================================================================
+// 4. Gmail (envío y lectura con OAuth del buzón de ALDIA)
+// =====================================================================
+let tokenCache: { t: string; exp: number } | null = null;
+export async function gmailToken(env: Env) {
+  if (tokenCache && tokenCache.exp > Date.now() + 60_000) return tokenCache.t;
+  if (!env.GMAIL_REFRESH_TOKEN || !env.GMAIL_CLIENT_ID || !env.GMAIL_CLIENT_SECRET) throw new Error("Falta conectar Gmail (GMAIL_*)");
+  const r = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: env.GMAIL_REFRESH_TOKEN, grant_type: "refresh_token" }),
+  });
+  const j: any = await r.json();
+  if (!r.ok) throw new Error(`Gmail token: ${j.error_description || j.error}`);
+  tokenCache = { t: j.access_token, exp: Date.now() + j.expires_in * 1000 };
+  return tokenCache.t;
+}
+async function gmail(env: Env, path: string, init: { method?: string; body?: unknown } = {}) {
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, {
+    method: init.method || "GET", headers: { authorization: `Bearer ${await gmailToken(env)}`, "content-type": "application/json" },
+    body: init.body ? JSON.stringify(init.body) : undefined,
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Gmail ${r.status}: ${j?.error?.message || ""}`);
+  return j;
+}
+const b64url = (s: string) => { const bytes = new TextEncoder().encode(s); let bin = ""; bytes.forEach((b) => (bin += String.fromCharCode(b))); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const encWord = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64url(s).replace(/-/g, "+").replace(/_/g, "/")}?=`;
+
+export async function enviarEmail(env: Env, o: { to: string; asunto: string; cuerpo: string; threadId?: string | null; inReplyTo?: string | null }) {
+  const from = `${encWord(env.LEADS_FROM_NAME || "Guille · ALDIA Project")} <me>`;
+  const headers = [
+    `To: ${o.to}`, `Subject: ${encWord(o.asunto)}`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: 8bit",
+    ...(o.inReplyTo ? [`In-Reply-To: ${o.inReplyTo}`, `References: ${o.inReplyTo}`] : []),
+  ];
+  void from; // Gmail pone el remitente de la cuenta; el nombre visible se configura en Gmail › Ajustes › Cuentas
+  const raw = b64url(`${headers.join("\r\n")}\r\n\r\n${o.cuerpo}`);
+  const sent = await gmail(env, "messages/send", { method: "POST", body: { raw, ...(o.threadId ? { threadId: o.threadId } : {}) } });
+  return { id: sent.id as string, threadId: sent.threadId as string };
+}
+
+/** Message-ID del último mensaje del hilo (para que el seguimiento quede encadenado). */
+export async function ultimoMessageId(env: Env, threadId: string) {
+  const t = await gmail(env, `threads/${threadId}?format=metadata&metadataHeaders=Message-ID`);
+  const last = (t.messages || []).at(-1);
+  return (last?.payload?.headers || []).find((h: any) => /^message-id$/i.test(h.name))?.value || null;
+}
+
+function textoDe(payload: any): string {
+  if (!payload) return "";
+  if (payload.mimeType === "text/plain" && payload.body?.data) return decodeB64(payload.body.data);
+  for (const p of payload.parts || []) { const t = textoDe(p); if (t) return t; }
+  if (payload.mimeType === "text/html" && payload.body?.data) return limpiaHtml(decodeB64(payload.body.data));
+  return "";
+}
+function decodeB64(d: string) { const bin = atob(d.replace(/-/g, "+").replace(/_/g, "/")); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); }
+/** Quita la cita del email anterior («El lun, … escribió:» y líneas con «>»). */
+export const sinCita = (t: string) => t.split(/\n(?:El .{5,80} escribió:|On .{5,80} wrote:|-{2,} ?Mensaje original|From: )/)[0].split("\n").filter((l) => !l.startsWith(">")).join("\n").trim();
+
+/** Mensajes recibidos en los últimos días que pertenecen a hilos de leads. */
+export async function respuestasNuevas(env: Env, hilos: Set<string>, dias = 3) {
+  const list = await gmail(env, `messages?q=${encodeURIComponent(`in:inbox newer_than:${dias}d -from:me`)}&maxResults=50`);
+  const ids = (list.messages || []).filter((m: any) => hilos.has(m.threadId)) as { id: string; threadId: string }[];
+  const out: { id: string; threadId: string; de: string; texto: string; fecha: string }[] = [];
+  for (const m of ids.slice(0, 10)) {
+    const full = await gmail(env, `messages/${m.id}?format=full`);
+    const h = (n: string) => (full.payload?.headers || []).find((x: any) => x.name.toLowerCase() === n)?.value || "";
+    out.push({ id: m.id, threadId: m.threadId, de: h("from"), texto: sinCita(textoDe(full.payload)).slice(0, 4000), fecha: new Date(Number(full.internalDate)).toISOString() });
+  }
+  return out;
+}
+
+// =====================================================================
+// 5. Telegram (aprobar desde el móvil)
+// =====================================================================
+export async function tg(env: Env, method: string, body: Record<string, unknown>) {
+  const r = await fetch(`https://api.telegram.org/bot${env.LEADS_TELEGRAM_TOKEN}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j: any = await r.json();
+  if (!j.ok) throw new Error(`Telegram ${method}: ${j.description}`);
+  return j.result;
+}
+export const chats = (env: Env) => (env.LEADS_TELEGRAM_CHAT || "").split(",").map((s) => s.trim()).filter(Boolean);
+const escH = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
+const cortar = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+export function tarjeta(lead: Lead, m: Mensaje, site: string) {
+  const cab = m.tipo === "respuesta" ? "💬 <b>Respuesta para</b>" : m.tipo?.startsWith("seguimiento") ? `🔁 <b>Seguimiento ${m.tipo.slice(-1)} para</b>` : "🎯 <b>Lead nuevo</b>";
+  const lineas = [
+    `${cab} <b>${escH(lead.empresa)}</b> · ${lead.nota ?? "?"}/100`,
+    `${escH([lead.tipo, lead.ciudad].filter(Boolean).join(" · "))}${lead.rating ? ` · ${lead.rating}★ (${lead.resenas})` : ""}`,
+    lead.motivo && m.tipo === "primero" ? `<i>${escH(cortar(lead.motivo, 220))}</i>` : "",
+    lead.senales?.length && m.tipo === "primero" ? lead.senales.slice(0, 3).map((s) => `• ${escH(cortar(s.senal, 90))}`).join("\n") : "",
+    "",
+    `<b>Para:</b> ${escH(lead.email || "—")}`,
+    m.asunto ? `<b>Asunto:</b> ${escH(m.asunto)}` : "",
+    `<blockquote expandable>${escH(cortar(m.cuerpo, 2500))}</blockquote>`,
+  ].filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""));
+  const kb: { text: string; callback_data?: string; url?: string }[][] = [
+    [{ text: "✅ Enviar", callback_data: `env:${m.id}` }, { text: "✏️ Cambiar", callback_data: `edi:${m.id}` }],
+    [{ text: "🔄 Otra versión", callback_data: `otr:${m.id}` }, { text: "❌ Descartar", callback_data: `des:${m.id}` }],
+  ];
+  const extra: { text: string; url: string }[] = [];
+  if (lead.web) extra.push({ text: "🌐 Web", url: lead.web });
+  extra.push({ text: "📋 Ficha", url: `${site}/leads?id=${lead.id}` });
+  kb.push(extra);
+  if (lead.whatsapp && m.tipo === "respuesta") kb.push([{ text: "💚 Abrir WhatsApp con el mensaje", url: `https://wa.me/${lead.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(m.cuerpo)}` }]);
+  return { text: lineas.join("\n"), parse_mode: "HTML", reply_markup: { inline_keyboard: kb }, link_preview_options: { is_disabled: true } };
+}
+
+/** Manda (o reemplaza) la tarjeta de un borrador y apunta el message_id. */
+export async function enviarTarjeta(env: Env, lead: Lead, m: Mensaje, site: string) {
+  const chat = chats(env)[0];
+  if (!chat || !env.LEADS_TELEGRAM_TOKEN) return null;
+  const r = await tg(env, "sendMessage", { chat_id: chat, ...tarjeta(lead, m, site) });
+  await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { telegram_msg_id: r.message_id } });
+  return r.message_id as number;
+}
+
+// =====================================================================
+// 6. Base de datos
+// =====================================================================
+export const getLead = async (env: Env, id: string) => (await db<Lead[]>(env, `leads?id=eq.${id}&select=*`))[0] || null;
+export const getMensaje = async (env: Env, id: string) => (await db<Mensaje[]>(env, `lead_mensajes?id=eq.${id}&select=*`))[0] || null;
+export const historial = (env: Env, leadId: string) => db<Mensaje[]>(env, `lead_mensajes?lead_id=eq.${leadId}&order=created_at.asc&select=*`);
+export const patchLead = (env: Env, id: string, body: Partial<Lead> & Record<string, unknown>) => db(env, `leads?id=eq.${id}`, { method: "PATCH", body });
+export async function nuevoMensaje(env: Env, body: Partial<Mensaje> & { lead_id: string; canal: string; direccion: string; cuerpo: string }) {
+  return (await db<Mensaje[]>(env, "lead_mensajes", { method: "POST", body, prefer: "return=representation" }))[0];
+}
+
+export const hoyMadrid = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
+
+/** Cuántas tarjetas de lead nuevo se han mandado hoy (para no pasar del límite diario). */
+export async function tarjetasHoy(env: Env) {
+  const desde = new Date(`${hoyMadrid()}T00:00:00+01:00`).toISOString();
+  const r = await db<{ id: string }[]>(env, `lead_mensajes?tipo=eq.primero&telegram_msg_id=not.is.null&created_at=gte.${desde}&select=id`);
+  return r.length;
+}
+
+// =====================================================================
+// 7. Acciones (las usan Telegram y el panel)
+// =====================================================================
+export async function aprobarYEnviar(env: Env, msgId: string, quien: string) {
+  const m = await getMensaje(env, msgId);
+  if (!m) throw new Error("Ese borrador ya no existe");
+  if (m.estado !== "borrador") return { ya: true, m };
+  const lead = await getLead(env, m.lead_id);
+  if (!lead) throw new Error("Lead no encontrado");
+  if (["baja", "perdido", "descartado"].includes(lead.etapa)) throw new Error(`El lead está en «${lead.etapa}»: no se envía`);
+  if (m.canal !== "email") {   // LinkedIn / WhatsApp se envían a mano: solo se marca
+    await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "enviado", enviado_at: new Date().toISOString(), aprobado_por: quien } });
+    return { ya: false, m, lead };
+  }
+  if (!lead.email) throw new Error("Este lead no tiene email");
+  const inReplyTo = lead.gmail_thread_id && m.tipo !== "primero" ? await ultimoMessageId(env, lead.gmail_thread_id).catch(() => null) : null;
+  const asunto = m.asunto || (await db<Mensaje[]>(env, `lead_mensajes?lead_id=eq.${lead.id}&tipo=eq.primero&select=asunto&limit=1`))[0]?.asunto || lead.empresa;
+  const sent = await enviarEmail(env, { to: lead.email, asunto: m.tipo === "primero" ? asunto : `Re: ${asunto.replace(/^re:\s*/i, "")}`, cuerpo: m.cuerpo, threadId: m.tipo === "primero" ? null : lead.gmail_thread_id, inReplyTo });
+  const ahora = new Date().toISOString();
+  await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "enviado", enviado_at: ahora, gmail_message_id: sent.id, aprobado_por: quien } });
+  const seguimiento = m.tipo?.startsWith("seguimiento");
+  await patchLead(env, lead.id, {
+    gmail_thread_id: lead.gmail_thread_id || sent.threadId, ultimo_envio: ahora,
+    etapa: m.tipo === "respuesta" ? lead.etapa : "contactado",
+    seguimientos: seguimiento ? lead.seguimientos + 1 : lead.seguimientos,
+    proxima_accion: m.tipo === "respuesta" ? "Esperar su respuesta" : "Esperar respuesta (seguimiento automático)",
+  });
+  return { ya: false, m, lead };
+}
+
+export async function descartar(env: Env, msgId: string, quien: string) {
+  const m = await getMensaje(env, msgId);
+  if (!m || m.estado !== "borrador") return m;
+  await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado", aprobado_por: quien } });
+  if (m.tipo === "primero") await patchLead(env, m.lead_id, { etapa: "descartado", proxima_accion: null });
+  return m;
+}
+
+/** Nueva versión del primer email (o de la respuesta) pidiendo a Claude otro enfoque. */
+export async function otraVersion(env: Env, msgId: string, indicacion?: string) {
+  const m = await getMensaje(env, msgId);
+  if (!m) throw new Error("Borrador no encontrado");
+  const lead = await getLead(env, m.lead_id);
+  if (!lead) throw new Error("Lead no encontrado");
+  const Schema = z.object({ asunto: z.string().nullable(), cuerpo: z.string() });
+  const system = `${SOBRE_ALDIA}\n\n${ESTILO}\n\nReescribe este ${m.tipo === "primero" ? "primer email" : "mensaje"} con otro enfoque (otro detalle de apertura u otra forma de plantear el problema). ${m.tipo === "primero" ? "" : "Es una respuesta en un hilo: asunto null."}`;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nSeñales y pruebas:\n${lead.senales.map((s) => `- ${s.senal}: ${s.prueba}`).join("\n")}\n\nVersión actual:\nAsunto: ${m.asunto}\n${m.cuerpo}\n\n${indicacion ? `INDICACIÓN DE GUILLE (manda sobre todo lo demás): ${indicacion}` : "Hazla distinta y, si puedes, más corta."}`;
+  const r = await parse(env, Schema, system, user, "medium");
+  await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado" } });
+  return nuevoMensaje(env, { lead_id: lead.id, canal: m.canal, direccion: "saliente", tipo: m.tipo, asunto: m.tipo === "primero" ? r.asunto || m.asunto : null, cuerpo: r.cuerpo, estado: "borrador" });
+}

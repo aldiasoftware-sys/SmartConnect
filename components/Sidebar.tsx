@@ -6,7 +6,7 @@ import { useAsistencia } from "@/lib/asistencia";
 import { usePathname } from "next/navigation";
 import {
   CalendarRange, Inbox, Briefcase, Video, CircleDollarSign, LineChart,
-  FolderKanban, UserCog, CalendarDays, KeySquare, FolderOpen, Puzzle, Target,
+  FolderKanban, UserCog, CalendarDays, KeySquare, FolderOpen, Puzzle, Target, Crosshair,
 } from "lucide-react";
 
 /** Logos reales de Discord y YouTube para el menú (mismo tamaño que los iconos). */
@@ -37,6 +37,7 @@ export const NAV_SECTIONS = [
     { name: "Credenciales", href: "/credenciales", icon: KeySquare },
   ] },
   { title: "Comercial", items: [
+    { name: "Leads", href: "/leads", icon: Crosshair },
     { name: "Posibles clientes", href: "/posibles-clientes", icon: Target },
     { name: "Ofertas", href: "/ofertas", icon: Briefcase },
     { name: "Reuniones", href: "/reuniones", icon: Video },
