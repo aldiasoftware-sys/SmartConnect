@@ -32,7 +32,6 @@ export async function onRequestPost(ctx: Ctx) {
           await marcar("⏳ Enviando…");
           const r = await aprobarYEnviar(env, id, quien);
           await marcar(r.ya ? "✅ Ya estaba enviado" : r.m.canal === "email" ? `✅ Enviado a ${r.lead?.email}` : "✅ Hecho");
-          if (!r.ya && r.m.canal === "email" && r.m.tipo === "primero") await ofrecerLinkedIn(env, r.lead!);
         } else if (accion === "des") {
           await descartar(env, id, quien); await marcar("❌ Descartado");
         } else if (accion === "otr") {

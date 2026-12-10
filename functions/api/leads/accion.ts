@@ -48,7 +48,6 @@ export async function onRequestPost(ctx: Ctx) {
         } });
         // añadida a mano: el borrador se guarda aunque la nota sea baja (lo decidís vosotros)
         if (ev.cuerpo && email) await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo, estado: "borrador" });
-        if (ev.linkedin) await nuevoMensaje(env, { lead_id: lead.id, canal: "linkedin", direccion: "saliente", tipo: "primero", cuerpo: ev.linkedin, estado: "borrador" });
         return json({ ok: true, id: lead.id, nota: ev.nota });
       }
       default: return json({ ok: false, error: "acción desconocida" }, 400);

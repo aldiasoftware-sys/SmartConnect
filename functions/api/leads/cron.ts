@@ -103,7 +103,6 @@ async function buscar(ctx: Ctx) {
       if (bueno) {
         if (busqueda) await db(env, `lead_busquedas?id=eq.${busqueda.id}`, { method: "PATCH", body: { cualificados: busqueda.cualificados + 1 } });
         const m = await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
-        if (ev.linkedin) await nuevoMensaje(env, { lead_id: lead.id, canal: "linkedin", direccion: "saliente", tipo: "primero", cuerpo: ev.linkedin, estado: "borrador" });
         if (hueco > 0) {
           const full = { ...lead, ...{ nota: ev.nota, motivo: ev.motivo, senales: ev.senales, email } } as Lead;
           await enviarTarjeta(env, full, m, site(ctx));
