@@ -30,6 +30,18 @@ export const MODEL = "claude-opus-5-5";
 export const NOTA_MINIMA = 70;
 export const limiteDia = (env: Env) => Number(env.LEADS_LIMITE_DIA || 15);
 export const AUDITORIA_URL = "https://aldiaproject.es/auditoria.html";
+/** Vídeo de la presentación de Fun & Tickets: el ejemplo de cliente (agencia de turismo) que va al final del primer email. */
+export const VIDEO_FT_URL = "https://www.youtube.com/watch?v=SUOxpAf6USU";
+
+/** Garantiza que el primer email lleva el vídeo, encima de la firma, aunque Claude se lo salte. */
+export function conVideo(cuerpo: string, sector?: string | null): string {
+  if (cuerpo.includes("SUOxpAf6USU")) return cuerpo;
+  const linea = esTurismo(sector)
+    ? `Aquí podéis ver en vídeo cómo lo montamos en Fun & Tickets: ${VIDEO_FT_URL}`
+    : `Y para que veáis hasta dónde llegamos, un ejemplo con un cliente nuestro, una agencia de turismo: ${VIDEO_FT_URL}`;
+  const i = cuerpo.indexOf("\nGuille");
+  return i === -1 ? `${cuerpo}\n\n${linea}` : `${cuerpo.slice(0, i).trimEnd()}\n\n${linea}\n${cuerpo.slice(i)}`;
+}
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36";
 
 export type Lead = {
@@ -196,7 +208,7 @@ A quién NO (nota máx. 55): negocios de menos de ~10 personas (una clínica de 
 const ESTILO_BASE = `Cómo escribimos (email en frío, España, B2B). El email tiene que VENDER: que el gerente piense «esto lo quiero yo».
 - 100 % PERSONALIZADO: salvo la firma, el enlace y la línea de baja, ninguna frase puede servir igual para otra empresa. Usa su nombre, sus servicios, su zona, sus herramientas, lo que dicen sus clientes. Si una frase se puede copiar a otro email, reescríbela.
 - Español de España, tuteo, seguro y directo, con energía pero sin sonar a publicidad. Plural de empresa («en ALDIA automatizamos», «vimos», «os montamos»), nunca «yo».
-- 120-160 palabras en el cuerpo (sin contar firma, enlace ni línea de baja). Párrafos de 1-2 frases. Sin emojis, sin negritas, sin más enlaces que el de la auditoría.
+- 120-160 palabras en el cuerpo (sin contar firma, enlaces ni línea de baja). Párrafos de 1-2 frases. Sin emojis, sin negritas, sin más enlaces que el de la auditoría y el del vídeo.
 - Estructura:
   1. Apertura: un detalle REAL y concreto de su negocio sacado de las pruebas (una reseña, cómo reservan, una plataforma). Nunca genérico.
   2. El cuello de botella que eso crea y lo que les cuesta (horas, reservas que se pierden, errores, crecer = contratar más oficina). Una frase, con tensión.
@@ -206,7 +218,8 @@ const ESTILO_BASE = `Cómo escribimos (email en frío, España, B2B). El email t
 - Tono de idea o propuesta, no de afirmación: «se nos ocurre», «podríamos», «una idea sería», «por lo que vemos». Nunca damos por hecho cómo trabajan por dentro.
 - Credibilidad: NUNCA nombres a un cliente de otro sector ni digas «varias empresas de vuestro sector». Nada de cifras inventadas.
 - Ingresos: habla de ingresos como lo que GANAN ELLOS (vender más con el mismo equipo, no perder reservas, crecer sin contratar). NUNCA afirmes que hemos subido la facturación de un cliente ni des un % de ingresos: no está medido y si lo comprueban perdemos credibilidad.
-- Justo debajo de la pregunta, en su propia línea y solo en este primer email: «Por si os sirve, aquí podéis pedir una auditoría gratuita: https://aldiaproject.es/auditoria.html» (es el ÚNICO enlace). En seguimientos y respuestas NO se repite.
+- Justo debajo de la pregunta, en su propia línea y solo en este primer email: «Por si os sirve, aquí podéis pedir una auditoría gratuita: https://aldiaproject.es/auditoria.html» En seguimientos y respuestas NO se repite.
+- Justo después, en su propia línea y solo en este primer email, el VÍDEO como ejemplo de cliente: @@VIDEO@@ Una sola frase, natural, adaptada a ellos (puedes variar las palabras, no el enlace). Es lo último antes de la firma.
 - Firma exacta: «Guille\\nALDIA Project · aldiaproject.es».
 - Última línea, aparte y discreta: «Hemos visto vuestro email en vuestra web. Si no os interesa, contestad "no" y no volvemos a escribir.»
 - Asunto: 3-7 palabras, concreto a ellos y con gancho de resultado (p. ej. «citas de {empresa} sin teléfono», «grupos de {empresa} sin correos de ida y vuelta»). En minúscula salvo nombres propios. Nada de «propuesta», «colaboración», «oportunidad».
@@ -228,7 +241,11 @@ const PRUEBA_OTROS = `Cómo lo resolveríamos EN SU EMPRESA, en bloque visual co
 
 /** Reglas de redacción según el sector del lead: el caso Fun & Tickets solo se cuenta a turismo. */
 export const esTurismo = (sector?: string | null) => (sector || "").toLowerCase() === "turismo";
-const estilo = (sector?: string | null) => ESTILO_BASE.replace("@@PRUEBA@@", esTurismo(sector) ? PRUEBA_TURISMO : PRUEBA_OTROS);
+const VIDEO_TURISMO = `«Aquí podéis ver en vídeo cómo lo montamos en Fun & Tickets: ${VIDEO_FT_URL}» (es el mismo caso de las cifras de arriba).`;
+const VIDEO_OTROS = `«Y para que veáis hasta dónde llegamos, un ejemplo con un cliente nuestro, una agencia de turismo: ${VIDEO_FT_URL}». Preséntalo SOLO como muestra de la calidad del trabajo, dejando claro que es de otro sector: sin nombrar a la empresa, sin cifras y sin decir que es lo que haríamos con ellos.`;
+const estilo = (sector?: string | null) => ESTILO_BASE
+  .replace("@@PRUEBA@@", esTurismo(sector) ? PRUEBA_TURISMO : PRUEBA_OTROS)
+  .replace("@@VIDEO@@", esTurismo(sector) ? VIDEO_TURISMO : VIDEO_OTROS);
 
 export const EvaluacionSchema = z.object({
   nota: z.number().int().min(0).max(100).describe("Encaje con ALDIA de 0 a 100. 70 o más = merece escribirles."),
@@ -275,7 +292,8 @@ ${resenas.length ? resenas.map((r) => `- ${r}`).join("\n") : "(sin reseñas de t
 
 TEXTO DE SU WEB:
 ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}`;
-  return parse(env, EvaluacionSchema, system, user, "medium");
+  const ev = await parse(env, EvaluacionSchema, system, user, "medium");
+  return ev.cuerpo ? { ...ev, cuerpo: conVideo(ev.cuerpo, lead.sector) } : ev;
 }
 
 const SeguimientoSchema = z.object({ cuerpo: z.string() });
@@ -297,7 +315,7 @@ export const RespuestaSchema = z.object({
 });
 export async function analizarRespuesta(env: Env, lead: Lead, historial: Mensaje[], entrante: string) {
   const cal = `Solo si ELLOS piden hablar, una reunión o una demo: ofrece dos huecos concretos (mañana o pasado, 10:00 o 17:00)${env.LEADS_CALENDAR_URL ? ` o este enlace: ${env.LEADS_CALENDAR_URL}` : ""}. Si no lo piden, NO propongas llamada, reunión ni enlace.`;
-  const system = `${SOBRE_ALDIA}\n\nUn posible cliente ha contestado a nuestro email. Clasifica su respuesta y redacta la nuestra.\nReglas de la respuesta: español de España, tuteo, plural de empresa, contesta exactamente lo que dice, sin presionar. Tono de IDEA o PROPUESTA, nunca de afirmación ni de venta directa: «se nos ocurre», «una idea sería», «podríamos plantear», «por lo que nos cuentas». Usa lo que nos ha dicho para ajustar el planteamiento.\nSi pide información: 120-200 palabras, 3-4 ideas concretas para SU caso en líneas que empiezan por «– », y 1-2 preguntas para entender mejor su proceso. Si no, breve (máximo 90 palabras).\nObjetivo: que siga la conversación y nos cuente su proceso, NO forzar una llamada. ${cal}\nPrecio: SOLO si lo pregunta. Entonces: depende del alcance, primero vemos su proceso y damos precio cerrado; como referencia, los pilotos suelen ir de 1.500 a 4.000 €. Si no lo pregunta, no hables de dinero.\nSi dice «más adelante»: agradece y pregunta si le escribimos en 2-3 meses.\nSi dice que no o pide la baja: cuerpo null (no se contesta salvo un no educado, en cuyo caso cuerpo = una línea de agradecimiento).\nFirma: «Guille\\nALDIA Project».`;
+  const system = `${SOBRE_ALDIA}\n\nUn posible cliente ha contestado a nuestro email. Clasifica su respuesta y redacta la nuestra.\nReglas de la respuesta: español de España, tuteo, plural de empresa, contesta exactamente lo que dice, sin presionar. Tono de IDEA o PROPUESTA, nunca de afirmación ni de venta directa: «se nos ocurre», «una idea sería», «podríamos plantear», «por lo que nos cuentas». Usa lo que nos ha dicho para ajustar el planteamiento.\nSi pide información: 120-200 palabras, 3-4 ideas concretas para SU caso en líneas que empiezan por «– », y 1-2 preguntas para entender mejor su proceso; si en el hilo todavía no está el vídeo, una línea antes de la firma con el ejemplo de cliente (agencia de turismo): ${VIDEO_FT_URL}. Si no, breve (máximo 90 palabras).\nObjetivo: que siga la conversación y nos cuente su proceso, NO forzar una llamada. ${cal}\nPrecio: SOLO si lo pregunta. Entonces: depende del alcance, primero vemos su proceso y damos precio cerrado; como referencia, los pilotos suelen ir de 1.500 a 4.000 €. Si no lo pregunta, no hables de dinero.\nSi dice «más adelante»: agradece y pregunta si le escribimos en 2-3 meses.\nSi dice que no o pide la baja: cuerpo null (no se contesta salvo un no educado, en cuyo caso cuerpo = una línea de agradecimiento).\nFirma: «Guille\\nALDIA Project».`;
   const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\n\nHilo:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion === "saliente" ? "NOSOTROS" : "ELLOS"}] ${m.cuerpo}`).join("\n---\n")}\n\nNUEVA RESPUESTA DE ELLOS:\n${entrante}`;
   return parse(env, RespuestaSchema, system, user, "medium");
 }
@@ -521,5 +539,5 @@ export async function otraVersion(env: Env, msgId: string, indicacion?: string) 
   const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nSeñales y pruebas:\n${lead.senales.map((s) => `- ${s.senal}: ${s.prueba}`).join("\n")}\n\nVersión actual:\nAsunto: ${m.asunto}\n${m.cuerpo}\n\n${indicacion ? `INDICACIÓN DE GUILLE (manda sobre todo lo demás): ${indicacion}` : "Hazla distinta y, si puedes, más corta."}`;
   const r = await parse(env, Schema, system, user, "medium");
   await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado" } });
-  return nuevoMensaje(env, { lead_id: lead.id, canal: m.canal, direccion: "saliente", tipo: m.tipo, asunto: m.tipo === "primero" ? r.asunto || m.asunto : null, cuerpo: r.cuerpo, estado: "borrador" });
+  return nuevoMensaje(env, { lead_id: lead.id, canal: m.canal, direccion: "saliente", tipo: m.tipo, asunto: m.tipo === "primero" ? r.asunto || m.asunto : null, cuerpo: m.tipo === "primero" ? conVideo(r.cuerpo, lead.sector) : r.cuerpo, estado: "borrador" });
 }
