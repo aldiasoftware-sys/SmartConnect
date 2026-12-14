@@ -137,7 +137,7 @@ const CHAT: [string, RegExp][] = [
 
 const EMAIL_RX = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 const EMAIL_MALO = /(\.(png|jpe?g|gif|webp|svg)$|sentry|wixpress|example\.|domain\.|email\.com$|tuemail|youremail|@sentry|godaddy|cloudflare|@2x|u00)/i;
-const limpiaHtml = (h: string) => h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>|<svg[\s\S]*?<\/svg>/gi, " ")
+export const limpiaHtml = (h: string) => h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>|<svg[\s\S]*?<\/svg>/gi, " ")
   .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section)>/gi, "\n").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#?\w+;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
 
@@ -374,6 +374,10 @@ function textoDe(payload: any): string {
   if (payload.mimeType === "text/html" && payload.body?.data) return limpiaHtml(decodeB64(payload.body.data));
   return "";
 }
+/** Todo el contenido del correo sin limpiar (con los enlaces del HTML). */
+export function crudoDe(payload: any): string {
+  return [payload?.body?.data && /^text\/html/.test(payload.mimeType) ? decodeB64(payload.body.data) : "", ...(payload?.parts || []).map(crudoDe)].join("\n").trim();
+}
 function decodeB64(d: string) { const bin = atob(d.replace(/-/g, "+").replace(/_/g, "/")); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); }
 /** Quita la cita del email anterior («El lun, … escribió:» y líneas con «>»). */
 export const sinCita = (t: string) => t.split(/\n(?:El .{5,80} escribió:|On .{5,80} wrote:|-{2,} ?Mensaje original|From: )/)[0].split("\n").filter((l) => !l.startsWith(">")).join("\n").trim();
@@ -463,7 +467,7 @@ export async function tarjetasHoy(env: Env) {
 // ---------------------------------------------------------------------
 // Nunca escribir dos veces a la misma empresa en frío
 // ---------------------------------------------------------------------
-const GRATIS = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|msn|protonmail|proton|gmx|aol|telefonica|movistar)\./i;
+export const GRATIS = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|msn|protonmail|proton|gmx|aol|telefonica|movistar)\./i;
 const YA_TOCADO = "pendiente,contactado,respondio,reunion,propuesta,ganado,perdido,baja";
 
 /** Motivo por el que NO hay que escribir a este lead (otro lead con el mismo email o dominio ya contactado, o ya le escribimos desde Gmail); null si está limpio. */

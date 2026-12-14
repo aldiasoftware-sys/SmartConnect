@@ -8,6 +8,7 @@
 // =====================================================================
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { esAvisoCalendly } from "./calendly";
 import { anthropic, gmail, type Env } from "./prospeccion";
 
 export type Categoria = { nombre: string; bandeja: boolean; color: { backgroundColor: string; textColor: string } };
@@ -86,6 +87,7 @@ export async function ordenarBandeja(env: Env, o: { hilosLeads?: Set<string>; qu
     const d = await gmail(env, `messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=List-Unsubscribe`);
     if ((d.labelIds || []).some((l: string) => nuestras.has(l))) continue;
     const h = (n: string) => (d.payload?.headers || []).find((x: any) => x.name.toLowerCase() === n)?.value || "";
+    if (esAvisoCalendly(h("from"))) continue;   // las citas las trata calendly.ts: se quedan en la bandeja con la etiqueta «Reuniones»
     let cat: string = clasificar({ de: h("from"), asunto: h("subject"), lista: !!h("list-unsubscribe") }, !!o.hilosLeads?.has(m.threadId));
     if (cat === "seguridad" && Number(d.internalDate) < hace1dia) cat = "seguridadVieja";   // un código viejo ya no sirve: fuera de la bandeja
     if (cat === "personas" && env.ANTHROPIC_API_KEY && (await esImportante(env, h("from"), h("subject"), d.snippet || "").catch(() => true))) cat = "importante";

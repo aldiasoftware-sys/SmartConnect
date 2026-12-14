@@ -4,6 +4,7 @@
 //   repartir      por la mañana: manda a Telegram los borradores cualificados que no cupieron ayer (hasta el límite diario).
 //   respuestas    lee Gmail: cada respuesta de un lead se clasifica, se prepara la contestación y va a Telegram.
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
+//   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
 import { json } from "../../../lib/server/nl";
@@ -12,6 +13,7 @@ import {
   historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
+import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
 
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
@@ -26,15 +28,18 @@ export async function onRequestPost(ctx: Ctx) {
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
     if (tarea === "repartir") return json({ ok: true, ...(await repartir(ctx)) });
+    // Reservas de Calendly: de día y de noche, y sin que un fallo aquí pare lo demás
+    const calendly = tarea === "respuestas" || tarea === "bandeja" || tarea === "calendly" ? await reservasCalendly(ctx.env, site(ctx)).catch((e) => ({ error: String(e).slice(0, 300) })) : null;
+    if (tarea === "calendly") return json({ ok: true, calendly });
     if (tarea === "respuestas") {
       const r = await respuestas(ctx);
       const hilos = new Set((await db<{ gmail_thread_id: string }[]>(ctx.env, "leads?gmail_thread_id=not.is.null&select=gmail_thread_id")).map((l) => l.gmail_thread_id));
       const bandeja = await ordenarBandeja(ctx.env, { hilosLeads: hilos }).catch((e) => ({ error: String(e) }));
-      return json({ ok: true, ...r, bandeja });
+      return json({ ok: true, ...r, calendly, bandeja });
     }
     if (tarea === "bandeja") {   // de noche, solo ordenar el correo
       const hilos = new Set((await db<{ gmail_thread_id: string }[]>(ctx.env, "leads?gmail_thread_id=not.is.null&select=gmail_thread_id")).map((l) => l.gmail_thread_id));
-      return json({ ok: true, bandeja: await ordenarBandeja(ctx.env, { hilosLeads: hilos }) });
+      return json({ ok: true, calendly, bandeja: await ordenarBandeja(ctx.env, { hilosLeads: hilos }) });
     }
     if (tarea === "seguimientos") return json({ ok: true, ...(await seguimientos(ctx)) });
     return json({ ok: false, error: "tarea desconocida" }, 400);
