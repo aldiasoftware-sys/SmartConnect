@@ -1,9 +1,9 @@
-// POST /api/contacto · el formulario de contacto de aldiaproject.es (y el asistente y la auditoría) deja aquí su mensaje.
+// POST /api/contacto · los formularios de aldiaproject.es (auditoría, asistente, masterclass) dejan aquí su mensaje, a través de su Worker (/api/lead).
 // Se guarda en contact_messages con la clave secreta (la web nunca toca Supabase) y aparece al momento en «Mensajes web».
 // Si hay RESEND_API_KEY y CONTACT_NOTIFY (emails separados por comas), además avisa al equipo por correo.
 import { EMAIL_RE, Env as NlEnv, db, json, sendMail } from "../../lib/server/nl";
 
-type Env = NlEnv & { CONTACT_NOTIFY?: string; CONTACT_ORIGINS?: string };
+type Env = NlEnv & { CONTACT_NOTIFY?: string; CONTACT_ORIGINS?: string; CONTACT_SECRET?: string };
 type Ctx = { request: Request; env: Env };
 
 const ORIGINS = ["https://aldiaproject.es", "https://www.aldiaproject.es"];
@@ -23,6 +23,9 @@ export const onRequestOptions = (ctx: Ctx) => new Response(null, { status: 204, 
 export async function onRequestPost(ctx: Ctx) {
   const { request, env } = ctx;
   const headers = cors(ctx);
+  // Con CONTACT_SECRET puesto, solo entra el intermediario de aldiaproject.es (su Worker manda x-aldia-secret):
+  // nadie puede llamar aquí directamente para llenar «Mensajes web» ni disparar avisos por correo.
+  if (env.CONTACT_SECRET && request.headers.get("x-aldia-secret") !== env.CONTACT_SECRET) return json({ ok: false, error: "No autorizado" }, 401, headers);
   const isForm = !(request.headers.get("content-type") || "").includes("application/json");
   let b: Record<string, any> = {};
   try {
