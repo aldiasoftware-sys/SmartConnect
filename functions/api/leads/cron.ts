@@ -6,11 +6,14 @@
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
+//   enviar        envío automático: como mucho UN email por pasada, de los borradores que llevan 3 h en Telegram sin que
+//                 nadie los pare. Solo en horario de oficina, con tope diario y freno si hay rebotes (ver prospeccion.ts).
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
 import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
+  AUTO_DESDE, MARGEN_AUTO_H, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, autoDia, getLead, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, ventanaEnvio,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
@@ -28,6 +31,7 @@ export async function onRequestPost(ctx: Ctx) {
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
     if (tarea === "repartir") return json({ ok: true, ...(await repartir(ctx)) });
+    if (tarea === "enviar") return json({ ok: true, ...(await enviarSolos(ctx)) });
     // Reservas de Calendly: de día y de noche, y sin que un fallo aquí pare lo demás
     const calendly = tarea === "respuestas" || tarea === "bandeja" || tarea === "calendly" ? await reservasCalendly(ctx.env, site(ctx)).catch((e) => ({ error: String(e).slice(0, 300) })) : null;
     if (tarea === "calendly") return json({ ok: true, calendly });
@@ -197,4 +201,53 @@ async function seguimientos(ctx: Ctx) {
     preparados++;
   }
   return { preparados, perdidos };
+}
+
+// ---------------------------------------------------------------------
+/** Envío automático. Devuelve siempre por qué ha enviado o no, para verlo en el registro del reloj. */
+async function enviarSolos(ctx: Ctx) {
+  const { env } = ctx;
+  if ((await ajusteAuto(env)).pausa) return { enviado: null, motivo: "en pausa" };
+  if (!ventanaEnvio()) return { enviado: null, motivo: "fuera de horario" };
+  const desde = new Date(`${hoyMadrid()}T00:00:00+01:00`).toISOString();
+  const hoy = await db<{ enviado_at: string }[]>(env, `lead_mensajes?estado=eq.enviado&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&enviado_at=gte.${desde}&select=enviado_at&order=enviado_at.desc`);
+  if (hoy.length >= autoDia(env)) return { enviado: null, motivo: "tope del día" };
+  if (hoy[0] && Date.now() - Date.parse(hoy[0].enviado_at) < 12 * 60_000) return { enviado: null, motivo: "acaba de salir otro" };
+  if (Math.random() < 0.45) return { enviado: null, motivo: "pasada en blanco (para que no salgan a intervalos fijos)" };
+  const chat = chats(env)[0];
+  const devueltos = await rebotes(env);
+  if (devueltos >= REBOTES_FRENO) {
+    await guardarAjusteAuto(env, { pausa: true, motivo: `${devueltos} correos devueltos en 3 días` });
+    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 He parado el envío automático: ${devueltos} correos devueltos en 3 días, y eso pone en riesgo la cuenta de Gmail. Mira los rebotes en la bandeja y escribe /seguir cuando quieras reanudar. Tus aprobaciones a mano siguen funcionando.` });
+    return { enviado: null, motivo: "freno por rebotes" };
+  }
+  const antes = new Date(Date.now() - MARGEN_AUTO_H * 3600_000).toISOString();
+  const cola = await db<Mensaje[]>(env, `lead_mensajes?estado=eq.borrador&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&telegram_msg_id=not.is.null&created_at=lte.${antes}&created_at=gte.${AUTO_DESDE}&order=created_at.asc&limit=8&select=*`);
+  for (const m of cola) {
+    const lead = await getLead(env, m.lead_id);
+    if (!lead || lead.etapa !== (m.tipo === "primero" ? "pendiente" : "contactado") || motivoNoAuto(lead, m)) continue;
+    const marcar = (text: string) => chat && m.telegram_msg_id ? tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: m.telegram_msg_id, reply_markup: { inline_keyboard: [[{ text, callback_data: "nada" }]] } }).catch(() => null) : null;
+    const mx = await recibeCorreo(lead.email!.split("@")[1]);
+    if (mx === null) continue;                        // no se ha podido comprobar: se intenta en otra pasada
+    if (!mx) {
+      await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado", error: "El dominio del email no recibe correo" } });
+      if (m.tipo === "primero") await patchLead(env, lead.id, { etapa: "descartado", motivo: "El dominio de su email no recibe correo", proxima_accion: null });
+      await marcar("🚫 No enviado: ese dominio no recibe correo");
+      continue;
+    }
+    try {
+      await aprobarYEnviar(env, m.id, "auto");
+      await marcar(`✅ Enviado solo a ${lead.email}`);
+      return { enviado: lead.empresa, hoy: hoy.length + 1 };
+    } catch (e: any) {
+      const motivo = String(e?.message || e).slice(0, 200);
+      await marcar("⚠️ No se envió");
+      if (/Gmail (4|5)\d\d/.test(motivo)) {          // Gmail rechaza: no insistir
+        await guardarAjusteAuto(env, { pausa: true, motivo });
+        if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 Gmail ha rechazado un envío (${motivo}). He parado el envío automático; escribe /seguir para reanudar.` });
+        return { enviado: null, motivo };
+      }
+    }
+  }
+  return { enviado: null, motivo: "nada listo" };
 }

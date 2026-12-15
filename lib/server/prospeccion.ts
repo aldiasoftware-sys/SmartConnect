@@ -23,6 +23,8 @@ export type Env = NlEnv & {
   LEADS_CALENDAR_URL?: string;
   /** tarjetas nuevas al día como mucho (por defecto 15) */
   LEADS_LIMITE_DIA?: string;
+  /** emails en frío que salen al día como mucho, contando los que aprueba Guille (por defecto 10) */
+  LEADS_AUTO_DIA?: string;
 };
 export type Ctx = { request: Request; env: Env };
 
@@ -408,6 +410,64 @@ export const chats = (env: Env) => (env.LEADS_TELEGRAM_CHAT || "").split(",").ma
 const escH = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
 const cortar = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
+// ---------------------------------------------------------------------
+// Envío automático (15-12-2026): el email sale solo si nadie lo para. Todo aquí va a proteger la cuenta de Gmail:
+// pocos al día, solo en horario de oficina, separados, solo a direcciones del dominio de la empresa y freno si rebotan.
+// ---------------------------------------------------------------------
+export const NOTA_AUTO = 80;
+/** Solo salen solos los borradores creados desde que existe el aviso «Sale solo» en la tarjeta: los anteriores esperan OK. */
+export const AUTO_DESDE = "2026-12-15T14:00:00Z";
+export const MARGEN_AUTO_H = 3;          // horas que la tarjeta está en Telegram antes de salir
+export const REBOTES_FRENO = 2;          // rebotes en 3 días que paran el envío automático
+export const autoDia = (env: Env) => Number(env.LEADS_AUTO_DIA || 10);
+const FESTIVOS = /-(01-01|01-06|05-01|08-15|10-12|11-01|12-06|12-08|12-24|12-25|12-31)$/;
+const CASO_FT = /fun\s*(&|and|y)\s*tickets|43\.000|3\.500 horas|99,96/i;
+const LINEA_BAJA = /no volvemos a escribir/i;
+
+/** ¿Estamos en horario de envío? Lunes a viernes no festivos, 11:30-13:30 y 16:00-18:30 de Madrid. */
+export function ventanaEnvio(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+  const min = Number(p.hour) * 60 + Number(p.minute);
+  if (p.weekday === "Sat" || p.weekday === "Sun" || FESTIVOS.test(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(d))) return false;
+  return (min >= 690 && min < 810) || (min >= 960 && min < 1110);
+}
+
+/** Por qué este borrador NO puede salir solo (null = puede). Las respuestas a un cliente nunca salen solas. */
+export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
+  if (m.canal !== "email" || !/^(primero|seguimiento[12])$/.test(m.tipo || "")) return "las respuestas las apruebas tú";
+  if ((lead.nota ?? 0) < NOTA_AUTO) return `nota por debajo de ${NOTA_AUTO}`;
+  const dom = (lead.email || "").toLowerCase().split("@")[1];
+  if (!dom) return "no tiene email";
+  if (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom))) return "el email no es del dominio de su web";
+  if (!esTurismo(lead.sector) && CASO_FT.test(m.cuerpo)) return "nombra el caso Fun & Tickets a una empresa que no es de turismo";
+  if (!LINEA_BAJA.test(m.cuerpo)) return "le falta la línea de baja";
+  if (m.cuerpo.length > 2600 || /\[[^\]\n]{2,40}\]/.test(m.cuerpo)) return "el texto tiene huecos o es demasiado largo";
+  return null;
+}
+
+/** ¿El dominio recibe correo? (registro MX). null = no se ha podido comprobar. */
+export async function recibeCorreo(dominio: string): Promise<boolean | null> {
+  try {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(dominio)}&type=MX`, { headers: { accept: "application/dns-json" } });
+    if (!r.ok) return null;
+    const j: any = await r.json();
+    if (j.Status === 3) return false;                                   // el dominio no existe
+    if (j.Status !== 0) return null;
+    return (j.Answer || []).some((a: any) => a.type === 15 && !/^\d+ \.$/.test(a.data));
+  } catch { return null; }
+}
+
+/** Correos devueltos en los últimos días: si suben, Gmail empieza a desconfiar de la cuenta. */
+export async function rebotes(env: Env, dias = 3) {
+  const r = await gmail(env, `messages?q=${encodeURIComponent(`from:(mailer-daemon OR postmaster) newer_than:${dias}d`)}&maxResults=20`);
+  return (r.messages || []).length as number;
+}
+
+export type AjusteAuto = { pausa?: boolean; motivo?: string };
+export const ajusteAuto = async (env: Env) => ((await db<{ value: AjusteAuto }[]>(env, "app_settings?key=eq.leads_auto&select=value"))[0]?.value || {}) as AjusteAuto;
+export const guardarAjusteAuto = (env: Env, value: AjusteAuto) =>
+  db(env, "app_settings?on_conflict=key", { method: "POST", body: { key: "leads_auto", value, updated_at: new Date().toISOString() }, prefer: "resolution=merge-duplicates" });
+
 export function tarjeta(lead: Lead, m: Mensaje, site: string) {
   const cab = m.tipo === "respuesta" ? "💬 <b>Respuesta para</b>" : m.tipo?.startsWith("seguimiento") ? `🔁 <b>Seguimiento ${m.tipo.slice(-1)} para</b>` : "🎯 <b>Lead nuevo</b>";
   const lineas = [
@@ -419,6 +479,8 @@ export function tarjeta(lead: Lead, m: Mensaje, site: string) {
     `<b>Para:</b> ${escH(lead.email || "—")}`,
     m.asunto ? `<b>Asunto:</b> ${escH(m.asunto)}` : "",
     `<blockquote expandable>${escH(cortar(m.cuerpo, 2500))}</blockquote>`,
+    "",
+    m.estado === "borrador" ? (motivoNoAuto(lead, m) ? `✋ Espera tu OK: ${escH(motivoNoAuto(lead, m)!)}.` : `⏱ Sale solo (L-V, 11:30-13:30 y 16:00-18:30) si no lo descartas antes.`) : "",
   ].filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""));
   const kb: { text: string; callback_data?: string; url?: string }[][] = [
     [{ text: "✅ Enviar", callback_data: `env:${m.id}` }, { text: "✏️ Cambiar", callback_data: `edi:${m.id}` }],

@@ -4,7 +4,7 @@
 // Lo que tarda (Claude, Gmail) va en waitUntil para contestar a Telegram al momento.
 import { json, db } from "../../../lib/server/nl";
 import {
-  Env, Lead, Mensaje, aprobarYEnviar, chats, descartar, enviarTarjeta, getLead, getMensaje, hoyMadrid, nuevoMensaje, otraVersion, tg,
+  Env, Lead, Mensaje, ajusteAuto, aprobarYEnviar, autoDia, guardarAjusteAuto, chats, descartar, enviarTarjeta, getLead, getMensaje, hoyMadrid, nuevoMensaje, otraVersion, tg,
 } from "../../../lib/server/prospeccion";
 
 type Ctx = { request: Request; env: Env; waitUntil: (p: Promise<unknown>) => void };
@@ -80,6 +80,13 @@ export async function onRequestPost(ctx: Ctx) {
       })());
       return json({ ok: true });
     }
+    if (/^\/(pausa|seguir)/.test(texto)) {
+      const pausa = texto.startsWith("/pausa");
+      ctx.waitUntil(guardarAjusteAuto(env, pausa ? { pausa: true, motivo: "lo paraste tú" } : {})
+        .then(() => tg(env, "sendMessage", { chat_id: msg.chat.id, text: pausa ? "⏸ Envío automático parado. Nada sale sin tu OK hasta que escribas /seguir." : `▶️ Envío automático en marcha: hasta ${autoDia(env)} emails al día, de lunes a viernes.` }))
+        .catch((e) => tg(env, "sendMessage", { chat_id: msg.chat.id, text: `⚠️ ${String(e?.message || e).slice(0, 300)}` })));
+      return json({ ok: true });
+    }
     if (/^\/(start|hoy|estado)/.test(texto)) ctx.waitUntil(resumen(env, msg.chat.id, site(ctx)));
   }
   return json({ ok: true });
@@ -101,6 +108,7 @@ async function resumen(env: Env, chat: number, site: string) {
   const ls = await db<{ etapa: string }[]>(env, "leads?select=etapa");
   const n = (e: string) => ls.filter((l) => l.etapa === e).length;
   const hoy = hoyMadrid();
+  const auto = await ajusteAuto(env).catch(() => ({} as { pausa?: boolean; motivo?: string }));
   const env_hoy = (await db<{ id: string }[]>(env, `lead_mensajes?estado=eq.enviado&canal=eq.email&enviado_at=gte.${hoy}T00:00:00&select=id`)).length;
   await tg(env, "sendMessage", { chat_id: chat, parse_mode: "HTML", text: [
     "📊 <b>ALDIA Leads</b>",
@@ -108,7 +116,8 @@ async function resumen(env: Env, chat: number, site: string) {
     `Para aprobar: ${n("pendiente")} · en cola: ${n("cualificado")}`,
     `Contactadas: ${n("contactado")} · han respondido: ${n("respondio")}`,
     `Reuniones: ${n("reunion")} · propuestas: ${n("propuesta")} · ganadas: ${n("ganado")}`,
-    `Emails enviados hoy: ${env_hoy}`,
+    `Emails enviados hoy: ${env_hoy} de ${autoDia(env)}`,
+    auto.pausa ? `Envío automático: PARADO (${auto.motivo || "sin motivo"}) · /seguir` : "Envío automático: en marcha · /pausa para pararlo",
     `\n${site}/leads`,
   ].join("\n") });
 }
