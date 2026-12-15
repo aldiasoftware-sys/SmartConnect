@@ -6,7 +6,7 @@
 // API oficial si está conectada; si no, el perfil público con Chrome sin ventana).
 // LinkedIn (Millán): «linkedin_stats», que guarda /api/linkedin/stats con lo que lee n8n del perfil público con Apify (9:00, 14:00 y 20:00).
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, Eye, Flame, Heart, MessageCircle, Minus, Pencil, Play, Radio, Repeat2, Target, ThumbsUp, Trophy, UserPlus, Users } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, BarChart3, CalendarClock, Clock, ExternalLink, Eye, Flame, Heart, MessageCircle, Minus, MonitorPlay, MousePointerClick, Pencil, Play, Radio, Repeat2, Share2, Smartphone, Target, ThumbsUp, Timer, TrendingDown, Trophy, UserMinus, UserPlus, Users } from "lucide-react";
 import { LI_PROFILE, interacciones, useLinkedInStats } from "@/lib/linkedin";
 import { abrirObjetivos, mesActual, mesCorto, nombreMes, useObjetivos } from "@/lib/objetivos";
 import { supabase } from "@/lib/supabase";
@@ -27,7 +27,16 @@ const THEME: Record<P, { name: string; handle: string; accent: string; accent2: 
 const LI_TARGET = 7;
 const RANGES = [{ id: 7, l: "7D" }, { id: 30, l: "1M" }, { id: 90, l: "3M" }, { id: 3650, l: "Todo" }];
 
-type YTVideo = { id: string; titulo: string; publicado?: string; programado?: string | null; privacidad: string; miniatura?: string; vistas: number; likes: number; comentarios: number; duracion?: string };
+type YTVideo = { id: string; titulo: string; publicado?: string; programado?: string | null; privacidad: string; miniatura?: string; vistas: number; likes: number; comentarios: number; duracion?: string; tipo?: YK };
+type YK = "short" | "largo";
+type YTDia = { day: string; views: number; estimatedMinutesWatched: number; subscribersGained: number; subscribersLost: number; likes: number; comments: number; shares: number };
+/** detalle de cada vídeo largo público (youtube.py → largos_y_tipos): la analítica llega con 2-3 días de retraso */
+type YTLargo = {
+  totales: Partial<{ views: number; estimatedMinutesWatched: number; averageViewDuration: number; averageViewPercentage: number; subscribersGained: number; subscribersLost: number; likes: number; dislikes: number; comments: number; shares: number }>;
+  retencion: [number, number, number][]; fuentes: { insightTrafficSourceType: string; views: number; estimatedMinutesWatched: number }[];
+  por_dia: { day: string; views: number; estimatedMinutesWatched: number; averageViewDuration: number; subscribersGained: number }[];
+  alcance?: { impresiones: number; ctr: number | null };
+};
 type IGReel = { id: string; titulo: string; publicado?: string; link?: string; miniatura?: string; tipo?: string; likes: number; comentarios: number;
   views?: number; reach?: number; shares?: number; saved?: number; total_interactions?: number; ig_reels_avg_watch_time?: number };
 type IGStats = { cuenta: { usuario: string; seguidores: number; publicaciones: number; foto?: string }; reels: IGReel[]; actualizado: string;
@@ -38,14 +47,28 @@ type TTStats = { cuenta: { usuario: string; nombre?: string; seguidores: number;
 type YTStats = {
   canal: { id: string; nombre: string; suscriptores: number; vistas: number; videos: number };
   videos: YTVideo[]; actualizado: string;
-  dias: { day: string; views: number; estimatedMinutesWatched: number; subscribersGained: number; subscribersLost: number; likes: number; comments: number; shares: number }[];
+  dias: YTDia[];
+  /** días por separado de Shorts y de vídeos largos (creatorContentType); sin esto, todo va a Shorts */
+  dias_tipo?: Partial<Record<YK, YTDia[]>>;
+  largos?: Record<string, YTLargo>;
   por_video: Record<string, { views: number; averageViewDuration: number; averageViewPercentage: number; subscribersGained: number; likes: number; shares: number }>;
-  historial: Record<string, { suscriptores: number; vistas: number }>;
+  historial: Record<string, { suscriptores: number; vistas: number; vv?: Record<string, number> }>;
 };
 
 const dayLbl = (d: string) => shortDate(d);
 const ago = (iso?: string) => { if (!iso) return ""; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? "ahora" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`; };
-const secs = (iso?: string) => { const m = iso?.match(/PT(?:(\d+)M)?(?:(\d+)S)?/); return m ? Number(m[1] || 0) * 60 + Number(m[2] || 0) : 0; };
+const secs = (iso?: string) => { const m = iso?.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/); return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0) : 0; };
+/** Short o vídeo largo: lo marca el PC; si aún no, por la duración (los Shorts duran hasta 3 min) */
+const tipoDe = (v: YTVideo): YK => v.tipo ?? (secs(v.duracion) > 180 ? "largo" : "short");
+const mmss = (s: number) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
+const pct1 = (n: number) => `${n.toFixed(1).replace(".", ",")} %`;
+const FUENTES: Record<string, string> = {
+  YT_SEARCH: "Búsqueda de YouTube", SUBSCRIBER: "Suscriptores (inicio y feed)", RELATED_VIDEO: "Vídeos sugeridos", BROWSE: "Inicio y exploración",
+  EXT_URL: "Webs y apps externas", NO_LINK_OTHER: "Directo o desconocido", NOTIFICATION: "Notificaciones", PLAYLIST: "Listas de reproducción",
+  YT_PLAYLIST_PAGE: "Página de la lista", SHORTS: "Desde Shorts", END_SCREEN: "Pantallas finales", YT_CHANNEL: "Página del canal", CHANNEL: "Página del canal",
+  YT_OTHER_PAGE: "Otras páginas de YouTube", HASHTAGS: "Hashtags", ANNOTATION: "Tarjetas y anotaciones", ADVERTISING: "Anuncios", CAMPAIGN_CARD: "Tarjetas de campaña",
+  SOUND_PAGE: "Página de sonido", LIVE_REDIRECT: "Redirección de directo", PRODUCT_PAGE: "Página de producto", VIDEO_REMIXES: "Remezclas", IMMERSIVE_LIVE: "Directo inmersivo",
+};
 
 function Change({ now, before, unit = "" }: { now: number | null; before: number | null; unit?: string }) {
   if (now === null || before === null) return <span className="rd-chg flat"><Minus /> sin datos aún</span>;
@@ -67,7 +90,15 @@ function Tile({ icon: I, label, value, sub, spark, color }: { icon: any; label: 
 
 export default function RedPage() {
   const [p, setP] = useState<P>("youtube");
-  useEffect(() => { const q = new URLSearchParams(window.location.search).get("p") as P; if (q && q in THEME) setP(q); }, []);
+  // YouTube: Shorts o vídeos largos (?p=youtube&t=largos)
+  const [yk, setYk] = useState<YK>("short");
+  const [sel, setSel] = useState<string | null>(null);
+  useEffect(() => {
+    const u = new URLSearchParams(window.location.search), q = u.get("p") as P;
+    if (q && q in THEME) setP(q);
+    if (u.get("t") === "largos") setYk("largo");
+  }, []);
+  const verTipo = (t: YK) => { setYk(t); history.replaceState(null, "", t === "largo" ? "/red?p=youtube&t=largos" : "/red?p=youtube"); };
   const T = THEME[p];
   const { posts, snapshots } = useSocial();
   const [range, setRange] = useState(30);
@@ -225,12 +256,14 @@ export default function RedPage() {
   let streak = 0; for (let d = t0; mine.some((x) => x.publish_date === d && isPublished(x, addDays(t0, 1))); d = addDays(d, -1)) streak++;
   const target = (TARGETS as any)[p] as number;
 
-  // ---------- YouTube: días y vídeos ----------
-  const dias = (yt?.dias || []).filter((d) => d.day >= from);
+  // ---------- YouTube: días y vídeos (de Shorts o de vídeos largos, según la pestaña) ----------
+  const dias = (yt?.dias_tipo?.[yk] ?? (yk === "short" ? yt?.dias : []) ?? []).filter((d) => d.day >= from);
   const sum = (k: keyof YTStats["dias"][number]) => dias.reduce((a, d) => a + Number(d[k] || 0), 0);
   const vids = (yt?.videos || []).map((v) => ({ ...v, vistas: liveVid[v.id]?.v ?? v.vistas, likes: liveVid[v.id]?.l ?? v.likes, comentarios: liveVid[v.id]?.c ?? v.comentarios, an: yt?.por_video?.[v.id] }));
-  const publicados = vids.filter((v) => v.privacidad === "public").sort((a, b) => (b.publicado || "").localeCompare(a.publicado || ""));
-  const programados = vids.filter((v) => v.programado).sort((a, b) => (a.programado || "").localeCompare(b.programado || ""));
+  const nTipo = (t: YK) => vids.filter((v) => tipoDe(v) === t && v.privacidad === "public").length;
+  const vidsK = vids.filter((v) => tipoDe(v) === yk);
+  const publicados = vidsK.filter((v) => v.privacidad === "public").sort((a, b) => (b.publicado || "").localeCompare(a.publicado || ""));
+  const programados = vidsK.filter((v) => v.programado).sort((a, b) => (a.programado || "").localeCompare(b.programado || ""));
   const best = [...publicados].sort((a, b) => b.vistas - a.vistas)[0];
   const avgPct = (() => { const xs = publicados.map((v) => v.an?.averageViewPercentage).filter((x): x is number => typeof x === "number"); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; })();
   // el contador del canal va con mucho retraso; la suma de las vistas de cada vídeo (en directo) no
@@ -238,6 +271,153 @@ export default function RedPage() {
   const subsSpark = followers.map((f, i) => (i ? Math.max(0, f.v - followers[i - 1].v) : 0));
   const subsGanados = Math.max(sum("subscribersGained"), subsSpark.reduce((a, b) => a + b, 0));
   const totalViews = Math.max(now?.views ?? 0, yt?.canal.vistas ?? 0, vids.reduce((a, v) => a + (v.vistas || 0), 0));
+
+  // ---------- YouTube: vídeos largos (todo más al detalle) ----------
+  const LG = yt?.largos || {};
+  const largos = yk === "largo" ? publicados : [];
+  const ocultos = yk === "largo" ? vidsK.filter((v) => v.privacidad !== "public" && !v.programado).sort((a, b) => (b.publicado || "").localeCompare(a.publicado || "")) : [];
+  /** media ponderada por vistas de una métrica de la analítica de cada vídeo */
+  const ponderada = (xs: typeof publicados, k: "averageViewDuration" | "averageViewPercentage") => {
+    let n = 0, t = 0; for (const v of xs) { const a = v.an?.[k], w = v.an?.views || 0; if (typeof a === "number" && w) { n += w; t += a * w; } } return n ? t / n : null;
+  };
+  const lgDur = ponderada(largos, "averageViewDuration"), lgPct = ponderada(largos, "averageViewPercentage");
+  const lgImp = largos.reduce((a, v) => a + (LG[v.id]?.alcance?.impresiones || 0), 0);
+  const lgCtr = lgImp ? largos.reduce((a, v) => a + (LG[v.id]?.alcance?.impresiones || 0) * (LG[v.id]?.alcance?.ctr || 0), 0) / lgImp : null;
+  const cur1 = largos.find((v) => v.id === sel) || largos[0];
+  const D = cur1 ? LG[cur1.id] : undefined;
+  const curDur = cur1 ? secs(cur1.duracion) : 0;
+  // vistas por día del vídeo: la analítica; mientras no llegue, la diferencia entre las fotos diarias del contador
+  const curDias = (() => {
+    if (!cur1) return [] as { day: string; views: number; est?: boolean }[];
+    const an: { day: string; views: number; est?: boolean }[] = (D?.por_dia || []).map((d) => ({ day: d.day, views: d.views }));
+    const hist = Object.entries(yt?.historial || {}).sort(([a], [b]) => a.localeCompare(b));
+    const pub = (cur1.publicado || "").slice(0, 10);
+    const desde = an.length ? an[an.length - 1].day : "";
+    const est: { day: string; views: number; est?: boolean }[] = [];
+    hist.forEach(([d, h], i) => {
+      if (d <= desde || d < pub) return;
+      const fin = h.vv?.[cur1.id]; if (fin == null) return;
+      const antes = i ? hist[i - 1][1].vv?.[cur1.id] : undefined;
+      est.push({ day: d, views: Math.max(0, fin - (antes ?? (d === pub ? 0 : fin))), est: true });
+    });
+    return [...an, ...est];
+  })();
+  const ret = (D?.retencion || []).map(([r, w, rel]) => ({ s: r * curDur, pct: w * 100, rel }));
+  const retEn = (s: number) => { if (!ret.length) return null; const x = ret.reduce((a, b) => (Math.abs(b.s - s) < Math.abs(a.s - s) ? b : a)); return x.pct; };
+  // la mayor caída de la curva en una ventana de ~5 % del vídeo, sin contar el arranque (que siempre cae)
+  const caida = (() => {
+    if (ret.length < 10) return null;
+    const w = Math.max(1, Math.round(ret.length / 20)); let best: { a: number; b: number; d: number } | null = null;
+    for (let i = Math.max(1, Math.round(ret.length * 0.03)); i + w < ret.length; i++) { const d = ret[i].pct - ret[i + w].pct; if (!best || d > best.d) best = { a: ret[i].s, b: ret[i + w].s, d }; }
+    return best && best.d > 0.5 ? best : null;
+  })();
+  const fuentes = (D?.fuentes || []).filter((f) => f.views > 0);
+  const fuentesTot = fuentes.reduce((a, f) => a + f.views, 0);
+
+  const tot = D?.totales || {};
+  const studio = (id: string) => `https://studio.youtube.com/video/${id}/analytics/tab-overview/period-default`;
+  const largosView = (
+    <>
+      <section className="rd-card lg">
+        <div className="lg-top">
+          <h3>Análisis de cada vídeo largo</h3>
+          {largos.length > 1 && (
+            <div className="lg-pick">
+              {largos.map((v) => <button key={v.id} className={v.id === cur1?.id ? "on" : ""} onClick={() => setSel(v.id)} title={v.titulo}>{v.titulo}</button>)}
+            </div>
+          )}
+        </div>
+        {!cur1 ? <div className="rd-empty sm"><span>Todavía no hay vídeos largos públicos.</span><small>Los del Estudio salen aquí en cuanto se publican.</small></div> : (
+          <>
+            <div className="lg-head">
+              {cur1.miniatura && <img src={cur1.miniatura} alt="" />}
+              <div className="mx-grow">
+                <b>{cur1.titulo}</b>
+                <small>Publicado {cur1.publicado ? `${shortDate(cur1.publicado.slice(0, 10))} · ${ago(cur1.publicado)}` : "—"} · dura {mmss(curDur)}</small>
+                <div className="lg-links">
+                  <a href={`https://youtube.com/watch?v=${cur1.id}`} target="_blank" rel="noreferrer"><Play /> Ver en YouTube</a>
+                  <a href={studio(cur1.id)} target="_blank" rel="noreferrer"><BarChart3 /> Abrir en Studio <ExternalLink /></a>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg-kpis">
+              <div><span><Eye /> Vistas</span><b>{fmt(cur1.vistas)}</b><small>{curDias.length ? `${fmt(Math.round(cur1.vistas / Math.max(1, curDias.length)))} al día de media` : "en directo"}</small></div>
+              <div><span><Clock /> Horas vistas</span><b>{tot.estimatedMinutesWatched != null ? (tot.estimatedMinutesWatched / 60).toFixed(1).replace(".", ",") : "—"}</b><small>{tot.estimatedMinutesWatched != null ? `${fmt(tot.estimatedMinutesWatched)} min` : "llega en 2-3 días"}</small></div>
+              <div><span><Timer /> Duración media vista</span><b>{tot.averageViewDuration != null ? mmss(tot.averageViewDuration) : cur1.an?.averageViewDuration != null ? mmss(cur1.an.averageViewDuration) : "—"}</b><small>de {mmss(curDur)}</small></div>
+              <div><span><Target /> % visto medio</span><b>{(tot.averageViewPercentage ?? cur1.an?.averageViewPercentage) != null ? `${(tot.averageViewPercentage ?? cur1.an!.averageViewPercentage)!.toFixed(0)} %` : "—"}</b><small>del vídeo</small></div>
+              <div><span><MousePointerClick /> CTR miniatura</span><b>{D?.alcance?.ctr != null ? pct1(D.alcance.ctr) : "—"}</b><small>{D?.alcance ? `${fmt(D.alcance.impresiones)} impresiones` : "sin datos de impresiones"}</small></div>
+              <div><span><UserPlus /> Suscriptores</span><b className="up">+{fmt(tot.subscribersGained ?? cur1.an?.subscribersGained ?? 0)}</b><small><UserMinus /> −{fmt(tot.subscribersLost ?? 0)} perdidos</small></div>
+              <div><span><ThumbsUp /> Me gusta</span><b>{fmt(cur1.likes)}</b><small>{cur1.vistas ? `${pct1((cur1.likes / cur1.vistas) * 100)} de las vistas` : ""}</small></div>
+              <div><span><MessageCircle /> Comentarios</span><b>{fmt(cur1.comentarios)}</b><small><Share2 /> {fmt(tot.shares ?? cur1.an?.shares ?? 0)} compartidos</small></div>
+            </div>
+
+            <div className="lg-grid">
+              <div className="lg-box">
+                <h4>Retención de la audiencia</h4>
+                <p className="rd-muted">Qué % de la gente sigue viendo en cada momento del vídeo.</p>
+                {ret.length ? (
+                  <>
+                    <AreaChart labels={ret.map((r) => mmss(r.s))} series={[{ id: "r", label: "siguen viendo", color: T.accent, values: ret.map((r) => Math.round(r.pct * 10) / 10) }]} height={220} format={(n) => `${n.toFixed(0)} %`} />
+                    <div className="lg-moments">
+                      {[30, 60, curDur / 2].filter((t) => t < curDur).map((t, i) => { const v = retEn(t); return v == null ? null : <span key={i}><b>{v.toFixed(0)} %</b> {i === 2 ? "a la mitad" : `al ${t === 30 ? "medio minuto" : "minuto"}`}</span>; })}
+                      {retEn(curDur * 0.97) != null && <span><b>{retEn(curDur * 0.97)!.toFixed(0)} %</b> al final</span>}
+                      {caida && <span className="bad"><TrendingDown /> Mayor caída: <b>{mmss(caida.a)}–{mmss(caida.b)}</b> (−{caida.d.toFixed(0)} puntos)</span>}
+                    </div>
+                  </>
+                ) : <div className="rd-empty sm"><span>La curva de retención llega en 2-3 días.</span><small>YouTube la da con retraso; aquí aparece sola.</small></div>}
+              </div>
+              <div className="lg-box">
+                <h4>De dónde vienen las vistas</h4>
+                <p className="rd-muted">Fuentes de tráfico del vídeo.</p>
+                {fuentes.length ? (
+                  <div className="lg-src">
+                    {fuentes.slice(0, 8).map((f) => (
+                      <div key={f.insightTrafficSourceType}>
+                        <span>{FUENTES[f.insightTrafficSourceType] || f.insightTrafficSourceType.toLowerCase().replace(/_/g, " ")}</span>
+                        <i><em style={{ width: `${(f.views / fuentes[0].views) * 100}%`, background: T.accent }} /></i>
+                        <b>{fmt(f.views)}</b><small>{pct1((f.views / fuentesTot) * 100)}</small>
+                      </div>
+                    ))}
+                  </div>
+                ) : <div className="rd-empty sm"><span>Las fuentes de tráfico llegan en 2-3 días.</span></div>}
+              </div>
+            </div>
+
+            <div className="lg-box">
+              <h4>Vistas por día de este vídeo</h4>
+              <p className="rd-muted">{curDias.some((d) => d.est) ? "Los últimos días salen del contador en directo (la analítica va con retraso)." : "Desde que se publicó."}</p>
+              {curDias.length
+                ? <ColumnChart data={curDias.map((d) => ({ key: d.day, label: dayLbl(d.day), value: d.views, tip: `${dayLbl(d.day)} · ${fmt(d.views)} vistas${d.est ? " (contador)" : ""}` }))} highlight={curDias[curDias.length - 1]?.day} color={T.accent} height={200} />
+                : <div className="rd-empty sm"><span>Aún sin vistas por día.</span></div>}
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="rd-card">
+        <h3>Todos los vídeos largos</h3>
+        <div className="rd-table">
+          <div className="rd-tr rd-th lg-tr"><span>Vídeo</span><span>Vistas</span><span>Media vista</span><span>% visto</span><span>CTR</span><span /></div>
+          {[...largos, ...ocultos].map((v) => {
+            const a = LG[v.id]?.alcance, pc = LG[v.id]?.totales?.averageViewPercentage ?? v.an?.averageViewPercentage, dv = LG[v.id]?.totales?.averageViewDuration ?? v.an?.averageViewDuration;
+            const pub = v.privacidad === "public";
+            return (
+              <div key={v.id} className={`rd-tr lg-tr${pub ? " pick" : ""}${v.id === cur1?.id ? " on" : ""}`} onClick={() => { if (pub) { setSel(v.id); window.scrollTo({ top: 0, behavior: "smooth" }); } else window.open(`https://youtube.com/watch?v=${v.id}`, "_blank"); }}>
+                <span className="rd-vid lg-vid">{v.miniatura && <img src={v.miniatura} alt="" />}<span><b className="mx-trunc">{v.titulo}</b><small>{v.publicado ? ago(v.publicado) : ""} · {mmss(secs(v.duracion))}</small></span></span>
+                <span className="rd-num">{fmt(v.vistas)}</span>
+                <span className="rd-num">{typeof dv === "number" ? mmss(dv) : "—"}</span>
+                <span>{typeof pc === "number" ? <Ring pct={pc} size={38} color={pc < 30 ? "#e5484d" : T.accent} /> : <small className="rd-muted">—</small>}</span>
+                <span className="rd-num">{a?.ctr != null ? pct1(a.ctr) : "—"}</span>
+                <span>{pub ? (v.id === best?.id && v.vistas > 0 ? <em className="rd-win">top</em> : null) : <em className="lg-hid">oculto</em>}</span>
+              </div>
+            );
+          })}
+          {!largos.length && !ocultos.length && <p className="rd-muted" style={{ padding: "1rem" }}>Todavía no hay vídeos largos.</p>}
+        </div>
+      </section>
+    </>
+  );
 
   return (
     <div className={`rd ${T.cls}`}>
@@ -296,6 +476,13 @@ export default function RedPage() {
 
       {flash && <div className="rd-toast"><UserPlus /> {flash}</div>}
 
+      {p === "youtube" && (
+        <div className="rd-sub" role="tablist">
+          <button role="tab" aria-selected={yk === "short"} className={yk === "short" ? "on" : ""} onClick={() => verTipo("short")}><Smartphone /> Shorts <em>{nTipo("short")}</em></button>
+          <button role="tab" aria-selected={yk === "largo"} className={yk === "largo" ? "on" : ""} onClick={() => verTipo("largo")}><MonitorPlay /> Vídeos largos <em>{nTipo("largo")}</em></button>
+        </div>
+      )}
+
       {/* indicadores */}
       {p === "linkedin" ? (
         <section className="rd-tiles">
@@ -306,11 +493,20 @@ export default function RedPage() {
           <Tile icon={CalendarClock} label="Esta semana" value={<>{liThis.length}<small>/{LI_TARGET}</small></>} sub="posts publicados" color={T.accent} />
           <Tile icon={Flame} label="Racha" value={<>{liStreak}<small> {liStreak === 1 ? "día" : "días"}</small></>} sub={`${fmt(lis?.cuenta?.conexiones || 0)} conexiones`} color={T.accent2} />
         </section>
+      ) : p === "youtube" && yk === "largo" ? (
+        <section className="rd-tiles">
+          <Tile icon={Eye} label="Visualizaciones" value={<CountUp value={largos.reduce((a, v) => a + v.vistas, 0)} />} sub={`${fmt(sum("views"))} en el periodo`} spark={dias.map((d) => d.views)} color={T.accent} />
+          <Tile icon={Clock} label="Horas vistas" value={(sum("estimatedMinutesWatched") / 60).toFixed(1).replace(".", ",")} sub="en el periodo · cuentan para monetizar" spark={dias.map((d) => d.estimatedMinutesWatched)} color={T.accent} />
+          <Tile icon={Timer} label="Duración media vista" value={lgDur === null ? "—" : mmss(lgDur)} sub={lgDur === null ? "llega en 2-3 días" : `de ${mmss(largos.reduce((a, v) => a + secs(v.duracion), 0) / Math.max(1, largos.length))} de media por vídeo`} color={T.accent2} />
+          <Tile icon={Target} label="% visto medio" value={lgPct === null ? "—" : `${lgPct.toFixed(0)} %`} sub={lgPct === null ? "llega en 2-3 días" : lgPct < 30 ? "bajo (< 30 %): revisar ganchos" : lgPct < 45 ? "normal para 8-10 min" : "muy bueno (≥ 45 %)"} color={lgPct !== null && lgPct < 30 ? "#e5484d" : T.accent} />
+          <Tile icon={MousePointerClick} label="CTR miniatura" value={lgCtr === null ? "—" : pct1(lgCtr)} sub={lgImp ? `de ${fmt(lgImp)} impresiones` : "aún sin impresiones"} color={lgCtr !== null && lgCtr < 2 ? "#e5484d" : T.accent2} />
+          <Tile icon={UserPlus} label="Subs ganados" value={<>+<CountUp value={sum("subscribersGained")} /></>} sub={`−${fmt(sum("subscribersLost"))} perdidos · con vídeos largos`} spark={dias.map((d) => d.subscribersGained)} color="#0bb07b" />
+        </section>
       ) : p === "youtube" ? (
         <section className="rd-tiles">
-          <Tile icon={Eye} label="Visualizaciones" value={<CountUp value={totalViews} />} sub={`${fmt(sum("views"))} en el periodo`} spark={dias.map((d) => d.views)} color={T.accent} />
+          <Tile icon={Eye} label="Visualizaciones" value={<CountUp value={Math.max(0, totalViews - vids.filter((v) => tipoDe(v) === "largo").reduce((a, v) => a + (v.vistas || 0), 0))} />} sub={`${fmt(sum("views"))} en el periodo`} spark={dias.map((d) => d.views)} color={T.accent} />
           <Tile icon={Clock} label="Minutos vistos" value={<CountUp value={sum("estimatedMinutesWatched")} />} sub="en el periodo" spark={dias.map((d) => d.estimatedMinutesWatched)} color={T.accent} />
-          <Tile icon={UserPlus} label="Subs ganados" value={<>+<CountUp value={subsGanados} /></>} sub={`−${fmt(sum("subscribersLost"))} perdidos`} spark={subsSpark} color="#0bb07b" />
+          <Tile icon={UserPlus} label="Subs ganados" value={<>+<CountUp value={yt?.dias_tipo ? sum("subscribersGained") : subsGanados} /></>} sub={`−${fmt(sum("subscribersLost"))} perdidos`} spark={yt?.dias_tipo ? dias.map((d) => d.subscribersGained) : subsSpark} color="#0bb07b" />
           <Tile icon={Target} label="% visto medio" value={avgPct === null ? "—" : `${avgPct.toFixed(0)} %`} sub={avgPct === null ? "llega a las 48 h" : avgPct < 40 ? "bajo: acortar (< 40 %)" : "bien (≥ 40 %)"} color={avgPct !== null && avgPct < 40 ? "#e5484d" : T.accent} />
           <Tile icon={Heart} label="Me gusta" value={<CountUp value={publicados.reduce((a, v) => a + v.likes, 0)} />} sub={`${fmt(publicados.reduce((a, v) => a + v.comentarios, 0))} comentarios`} color={T.accent} />
           <Tile icon={Play} label="Shorts" value={<CountUp value={publicados.length} />} sub={`${programados.length} programados`} color={T.accent} />
@@ -388,11 +584,11 @@ export default function RedPage() {
 
       {p !== "linkedin" && <div className="rd-grid">
         <section className="rd-card">
-          <h3>{p === "youtube" ? "Visualizaciones por día" : p === "instagram" && igDias.length ? "Alcance por día" : p === "tiktok" && ttDias.length ? "Visualizaciones por día" : p === "tiktok" && ttPorVideo.length ? "Visualizaciones de cada vídeo" : "Publicado por semana"}</h3>
-          <p className="rd-muted">{p === "youtube" ? "Vistas casi en directo (cada 10 min); minutos y me gusta llegan con 1-2 días de retraso." : p === "instagram" && igDias.length ? "Cuentas alcanzadas cada día (Instagram)." : p === "tiktok" && ttDias.length ? "Vistas nuevas cada día (suma de todos los vídeos)." : p === "tiktok" && ttPorVideo.length ? "Por fecha de publicación. Desde mañana, vistas nuevas de cada día." : `Objetivo: ${target} a la semana.`}</p>
+          <h3>{p === "youtube" ? (yk === "largo" ? "Visualizaciones por día · vídeos largos" : "Visualizaciones por día · Shorts") : p === "instagram" && igDias.length ? "Alcance por día" : p === "tiktok" && ttDias.length ? "Visualizaciones por día" : p === "tiktok" && ttPorVideo.length ? "Visualizaciones de cada vídeo" : "Publicado por semana"}</h3>
+          <p className="rd-muted">{p === "youtube" ? (yk === "largo" ? "Incluye también los vídeos ocultos (presentaciones a clientes). Los días sin analítica se estiman con el contador de cada vídeo." : "Vistas casi en directo (cada 10 min); minutos y me gusta llegan con 1-2 días de retraso.") : p === "instagram" && igDias.length ? "Cuentas alcanzadas cada día (Instagram)." : p === "tiktok" && ttDias.length ? "Vistas nuevas cada día (suma de todos los vídeos)." : p === "tiktok" && ttPorVideo.length ? "Por fecha de publicación. Desde mañana, vistas nuevas de cada día." : `Objetivo: ${target} a la semana.`}</p>
           {p === "youtube"
             ? (dias.length ? <ColumnChart data={dias.map((d) => ({ key: d.day, label: dayLbl(d.day), value: d.views, tip: `${dayLbl(d.day)} · ${fmt(d.views)} vistas · +${d.subscribersGained} subs` }))} highlight={dias[dias.length - 1]?.day} color={T.accent} height={220} />
-              : <div className="rd-empty sm"><span>Aún sin analítica: activa la YouTube Analytics API.</span></div>)
+              : <div className="rd-empty sm"><span>{yk === "largo" ? "Todavía no hay vistas de vídeos largos en este periodo." : "Aún sin analítica: activa la YouTube Analytics API."}</span></div>)
             : p === "instagram" && igDias.length ? <ColumnChart data={igDias.map((d) => ({ key: d.day, label: dayLbl(d.day), value: d.reach || 0, tip: `${dayLbl(d.day)} · ${fmt(d.reach || 0)} de alcance${d.views ? ` · ${fmt(d.views)} vistas` : ""}` }))} highlight={igDias[igDias.length - 1]?.day} color={T.accent} height={220} />
             : p === "tiktok" && ttDias.length ? <ColumnChart data={ttDias.map((d) => ({ key: d.day, label: dayLbl(d.day), value: d.vistas, tip: `${dayLbl(d.day)} · ${fmt(d.vistas)} vistas` }))} highlight={ttDias[ttDias.length - 1]?.day} color={T.accent} height={220} />
             : p === "tiktok" && ttPorVideo.length ? <ColumnChart data={ttPorVideo.map((v) => ({ key: v.id, label: dayLbl((v.publicado || "").slice(0, 10)), value: v.vistas, tip: `${v.titulo.slice(0, 60)} · ${fmt(v.vistas)} vistas` }))} highlight={ttBest?.id} color={T.accent} height={220} />
@@ -400,7 +596,7 @@ export default function RedPage() {
         </section>
 
         <section className="rd-card">
-          <h3>{p === "youtube" ? "Próximos Shorts" : "Esta semana"}</h3>
+          <h3>{p === "youtube" ? (yk === "largo" ? "Próximos vídeos largos" : "Próximos Shorts") : "Esta semana"}</h3>
           <div className="rd-list">
             {(p === "youtube" ? programados.map((v) => ({ k: v.id, t: v.titulo, d: v.programado!, img: thumbs[v.id] || (v.privacidad === "public" ? v.miniatura : undefined) })) : thisWeek.map((x) => ({ k: x.id!, t: x.title, d: x.publish_date!, img: undefined })))
               .slice(0, 6).map((x) => (
@@ -454,7 +650,9 @@ export default function RedPage() {
         </section>
       )}
 
-      {p === "youtube" && (
+      {p === "youtube" && yk === "largo" && largosView}
+
+      {p === "youtube" && yk === "short" && (
         <section className="rd-card">
           <div className="flex items-center justify-between"><h3>Rendimiento de cada Short</h3>{best && best.vistas > 0 && <span className="rd-badge"><Trophy /> Ganador: {best.titulo.slice(0, 40)}</span>}</div>
           <div className="rd-table">
