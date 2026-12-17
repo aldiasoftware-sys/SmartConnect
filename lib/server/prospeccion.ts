@@ -42,6 +42,7 @@ export const sectorActivo = (sector?: string | null) => SECTORES_ACTIVOS.include
 
 /** Garantiza que el primer email lleva el vídeo, encima de la firma, aunque Claude se lo salte. */
 export function conVideo(cuerpo: string, sector?: string | null): string {
+  cuerpo = cuerpo.replace(/Os escribimos porque vuestro email aparece en vuestra web\./, "Hemos encontrado vuestro email en vuestra web.");   // que no se repita «Os escribimos porque»
   if (cuerpo.includes("SUOxpAf6USU")) return cuerpo;
   const linea = esTurismo(sector)
     ? `Por si os sirve de contexto, aquí está el caso de Fun & Tickets en vídeo: ${VIDEO_FT_URL}`
