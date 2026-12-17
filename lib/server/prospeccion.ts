@@ -235,7 +235,7 @@ Estructura, en este orden:
 5. El ofrecimiento, una frase: si nos lo contáis por aquí en un par de líneas, os decimos con franqueza qué automatizaríamos en vuestro caso y qué no merece la pena; y si lo preferís, lo vemos en una videollamada corta. Sin presión.
 6. En su propia línea, el vídeo del caso: @@VIDEO@@
 7. Firma exacta: «Un saludo,\\nGuille\\nALDIA Project · aldiaproject.es».
-8. Última línea, aparte: «Os escribimos porque vuestro email aparece en vuestra web. Si no es un tema para vosotros, respondednos "no" y no volvemos a escribir.»
+8. Última línea, aparte: «Hemos encontrado vuestro email en vuestra web. Si no es un tema para vosotros, respondednos "no" y no volvemos a escribir.»
 Asunto: 2-6 palabras, sobrio, en minúscula salvo nombres propios, que parezca escrito por una persona y no por marketing; mejor si nombra a F&T o algo suyo (p. ej. «{empresa} y el caso de Fun & Tickets», «pregunta sobre vuestros guías», «reservas y guías en {empresa}»). Nada de «propuesta», «colaboración», «oportunidad», «gratis».
 Credibilidad: solo las cifras del caso F&T de arriba; nunca inventes datos suyos (número de guías, de reservas, qué programa usan) que no estén en las pruebas; nunca digas que hemos hecho crecer a F&T; no nombres a otros clientes.
 Nada de precios, plazos, auditoría ni más enlaces que el del vídeo.
