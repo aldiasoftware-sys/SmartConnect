@@ -1,7 +1,7 @@
 // POST /api/leads/cron?tarea=buscar|repartir|respuestas|seguimientos · lo llama n8n con la cabecera x-leads-secret.
 //   buscar        coge la siguiente búsqueda pendiente, trae 20 empresas de Google Maps y evalúa hasta LOTE nuevas
-//                 (auditoría de su web + Claude). Las de nota ≥ 70 quedan con su borrador y, si hay hueco hoy, van a Telegram.
-//   repartir      por la mañana: manda a Telegram los borradores cualificados que no cupieron ayer (hasta el límite diario).
+//                 (auditoría de su web + Claude). Las de nota ≥ 70 quedan «cualificado» con su borrador.
+//   repartir      08:30: manda a Telegram los cualificados, los más antiguos primero, hasta el límite diario; salen solos 3 h después.
 //   respuestas    lee Gmail: cada respuesta de un lead se clasifica, se prepara la contestación y va a Telegram.
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
@@ -92,7 +92,6 @@ async function buscar(ctx: Ctx) {
 
   // 3) evaluar el lote
   const hechos: { empresa: string; nota: number }[] = [];
-  let hueco = limiteDia(env) - (await tarjetasHoy(env));
   for (const lead of pendientes) {
     const resenas: string[] = (lead.auditoria as any)?.resenasGoogle || [];
     try {
@@ -111,13 +110,9 @@ async function buscar(ctx: Ctx) {
       hechos.push({ empresa: lead.empresa, nota: ev.nota });
       if (bueno) {
         if (busqueda) await db(env, `lead_busquedas?id=eq.${busqueda.id}`, { method: "PATCH", body: { cualificados: busqueda.cualificados + 1 } });
-        const m = await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
-        if (hueco > 0) {
-          const full = { ...lead, ...{ nota: ev.nota, motivo: ev.motivo, senales: ev.senales, email } } as Lead;
-          await enviarTarjeta(env, full, m, site(ctx));
-          await patchLead(env, lead.id, { etapa: "pendiente" });
-          hueco--;
-        }
+        // Se queda «cualificado»: a las 08:30 `repartir` manda las tarjetas, primero las más antiguas (17-12-2026). Antes la
+        // búsqueda nocturna mandaba las suyas y se comía el cupo del día, y las de días anteriores no salían nunca.
+        await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
       }
     } catch (e: any) {
       await patchLead(env, lead.id, { nota: 0, etapa: "descartado", motivo: `Error al evaluar: ${String(e?.message || e).slice(0, 200)}` });
@@ -130,9 +125,9 @@ async function buscar(ctx: Ctx) {
 // ---------------------------------------------------------------------
 async function repartir(ctx: Ctx) {
   const { env } = ctx;
-  let hueco = limiteDia(env) - (await tarjetasHoy(env));
+  let hueco = Math.min(limiteDia(env), autoDia(env)) - (await tarjetasHoy(env));   // tantas tarjetas como emails pueden salir hoy
   if (hueco <= 0) return { enviadas: 0 };
-  const leads = await db<Lead[]>(env, `leads?etapa=eq.cualificado&sector=in.(${SECTORES_ACTIVOS.join(",")})&order=nota.desc&limit=${Math.min(hueco, 6)}&select=*`);
+  const leads = await db<Lead[]>(env, `leads?etapa=eq.cualificado&sector=in.(${SECTORES_ACTIVOS.join(",")})&order=created_at.asc,nota.desc&limit=${hueco}&select=*`);
   let enviadas = 0;
   for (const l of leads) {
     const m = (await db<Mensaje[]>(env, `lead_mensajes?lead_id=eq.${l.id}&canal=eq.email&tipo=eq.primero&estado=eq.borrador&select=*&limit=1`))[0];
