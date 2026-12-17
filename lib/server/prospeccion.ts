@@ -35,13 +35,18 @@ export const AUDITORIA_URL = "https://aldiaproject.es/auditoria.html";
 /** Vídeo de la presentación de Fun & Tickets: el ejemplo de cliente (agencia de turismo) que va al final del primer email. */
 export const VIDEO_FT_URL = "https://www.youtube.com/watch?v=SUOxpAf6USU";
 
+/** Sectores a los que se escribe en frío (17-12-2026, decisión de Guille: de momento solo turismo). Los seguimientos
+ *  y las respuestas de leads ya contactados de otros sectores siguen su curso. */
+export const SECTORES_ACTIVOS = ["turismo"];
+export const sectorActivo = (sector?: string | null) => SECTORES_ACTIVOS.includes((sector || "").toLowerCase());
+
 /** Garantiza que el primer email lleva el vídeo, encima de la firma, aunque Claude se lo salte. */
 export function conVideo(cuerpo: string, sector?: string | null): string {
   if (cuerpo.includes("SUOxpAf6USU")) return cuerpo;
   const linea = esTurismo(sector)
-    ? `Aquí podéis ver en vídeo cómo lo montamos en Fun & Tickets: ${VIDEO_FT_URL}`
+    ? `Por si os sirve de contexto, aquí está el caso de Fun & Tickets en vídeo: ${VIDEO_FT_URL}`
     : `Y para que veáis hasta dónde llegamos, un ejemplo con un cliente nuestro, una agencia de turismo: ${VIDEO_FT_URL}`;
-  const i = cuerpo.indexOf("\nGuille");
+  const i = cuerpo.search(/\n(Un saludo,?\n)?Guille/);   // justo encima de la firma
   return i === -1 ? `${cuerpo}\n\n${linea}` : `${cuerpo.slice(0, i).trimEnd()}\n\n${linea}\n${cuerpo.slice(i)}`;
 }
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36";
@@ -207,6 +212,35 @@ const CLIENTE_IDEAL = `A quién SÍ buscamos (nota alta): empresas que se puedan
 - Sectores que encajan muy bien: transporte y logística, distribución y mayoristas, instalaciones y mantenimiento, construcción y reformas, limpieza y servicios a empresas, seguridad, eventos y catering, formación, asesorías y gestorías, inmobiliarias con gestión de alquileres, alquiler de maquinaria, fabricación ligera, y en turismo los operadores grandes (excursiones, receptivos, DMC, turismo activo con equipo) que venden en GetYourGuide/Viator/Civitatis (el caso F&T es idéntico).
 A quién NO (nota máx. 55): negocios de menos de ~10 personas (una clínica de barrio, un estudio, un autónomo), cadenas y franquicias, quienes solo necesitarían un chatbot o una web, los que ya tienen todo integrado y sin quejas, webs abandonadas, administraciones públicas, competidores (agencias de marketing, desarrollo o automatización).`;
 
+/** Turismo (17-12-2026): buscamos operadores que viven el mismo problema que tenía Fun & Tickets. */
+const CLIENTE_IDEAL_TURISMO = `A quién SÍ buscamos (nota alta): operadores de turismo que viven el mismo problema que tenía Fun & Tickets.
+- Operadores de tours, free tours, excursiones, visitas guiadas, receptivos/DMC, turismo activo y experiencias CON EQUIPO: varios guías o monitores (nombres distintos en las reseñas), varias rutas o actividades al día, varios idiomas, grupos y privados.
+- Volumen: cientos o miles de reseñas, venta en varias plataformas (GetYourGuide, Viator, Civitatis, Tripadvisor, Headout) o motor de reservas propio (Bokun, FareHarbor, TuriTop, Regiondo, Rezdy, Ventrata…), oficinas o puntos de encuentro fijos, ofertas de empleo para guías.
+- Cuanto más se parezca su operativa a la de F&T, más nota: muchas reservas que llegan por varios canales, muchos guías que asignar y liquidar, cobros por canal que cuadrar, presupuestos de grupos.
+A quién NO (nota máx. 55): guías autónomos o negocios de 1-3 personas, hoteles y alojamientos, restaurantes, tiendas, alquiler de bicis, barcos o coches sin guías, oficinas de turismo públicas, museos y monumentos, grandes multinacionales y cadenas, plataformas y agencias online (GetYourGuide, Civitatis…), competidores (software de reservas, agencias de marketing o desarrollo).
+Escala: 80 o más solo con pruebas claras de equipo de guías Y volumen; 70-79 si encaja pero con menos pruebas; por debajo de 70 si no se ve el problema.`;
+const clienteIdeal = (sector?: string | null) => (esTurismo(sector) ? CLIENTE_IDEAL_TURISMO : CLIENTE_IDEAL);
+
+/** Primer email a turismo (17-12-2026, pedido de Guille): profesional, sin vender; el caso F&T despierta el interés
+ *  y la pregunta invita a que nos cuenten su caso por email. Objetivo único: que contesten. */
+const ESTILO_TURISMO = `Cómo escribimos a un operador de turismo (email en frío, España, B2B). Objetivo ÚNICO: que contesten. En este email NO vendemos nada: contamos un caso real que se parece al suyo y les hacemos una pregunta fácil sobre cómo trabajan.
+Tono: profesional, sereno, de igual a igual, como alguien del sector que escribe a un colega. Español de España, tratando de vosotros, plural de empresa («en ALDIA hemos montado»), nunca «yo».
+Prohibido el lenguaje comercial: «solución», «optimizar», «potenciar», «siguiente nivel», «transformación digital», «IA de última generación», «sin compromiso», «oportunidad», «¿os interesa?», «gratis», exclamaciones, emojis, negritas y mayúsculas de énfasis.
+Longitud: 90-130 palabras de cuerpo (sin contar firma, enlace ni línea de baja). Párrafos de 1-2 frases: que se lea en 30 segundos en el móvil.
+Estructura, en este orden:
+1. Saludo: «Hola, {nombre}:» si sabemos el nombre del responsable; si no, «Hola, equipo de {empresa}:».
+2. Quiénes somos y por qué les escribimos: en ALDIA hemos montado el sistema con el que Fun & Tickets (operador de tours de Madrid, más de 43.000 reservas al año) lleva su operativa, y les escribimos porque un detalle REAL y concreto de SU negocio, sacado de las pruebas (sus guías nombrados en las reseñas, sus rutas, idiomas, canales de venta, grupos, su motor de reservas…), se parece mucho a lo que tenía F&T. 1-2 frases.
+3. El caso, en 2-3 frases sobrias, como hechos y sin adjetivos, con 1-2 cifras reales como mucho, elegidas por lo que más se parezca a SU operativa: las reservas de todas las plataformas entran solas en un mismo sitio; los guías se asignan y se liquidan al céntimo, sin hojas de cálculo; los cobros por canal cuadran solos; unas 3.500 horas al año de trabajo de oficina menos.
+4. UNA sola pregunta concreta sobre SU operativa, que se pueda contestar en una línea y que a un gerente le apetezca contestar. Basada en lo que hemos visto, sin dar por hecho que lo hacen mal. Ejemplos de tono (no los copies): «¿Cómo lleváis hoy la asignación y la liquidación de los guías: hoja de cálculo, un programa propio, algo dentro de Bokun?» · «Las reservas de GetYourGuide y Civitatis, ¿las pasáis a mano o ya os entran solas?».
+5. El ofrecimiento, una frase: si nos lo contáis por aquí en un par de líneas, os decimos con franqueza qué automatizaríamos en vuestro caso y qué no merece la pena; y si lo preferís, lo vemos en una videollamada corta. Sin presión.
+6. En su propia línea, el vídeo del caso: @@VIDEO@@
+7. Firma exacta: «Un saludo,\\nGuille\\nALDIA Project · aldiaproject.es».
+8. Última línea, aparte: «Os escribimos porque vuestro email aparece en vuestra web. Si no es un tema para vosotros, respondednos "no" y no volvemos a escribir.»
+Asunto: 2-6 palabras, sobrio, en minúscula salvo nombres propios, que parezca escrito por una persona y no por marketing; mejor si nombra a F&T o algo suyo (p. ej. «{empresa} y el caso de Fun & Tickets», «pregunta sobre vuestros guías», «reservas y guías en {empresa}»). Nada de «propuesta», «colaboración», «oportunidad», «gratis».
+Credibilidad: solo las cifras del caso F&T de arriba; nunca inventes datos suyos (número de guías, de reservas, qué programa usan) que no estén en las pruebas; nunca digas que hemos hecho crecer a F&T; no nombres a otros clientes.
+Nada de precios, plazos, auditoría ni más enlaces que el del vídeo.
+Nota de LinkedIn: null.`;
+
 const ESTILO_BASE = `Cómo escribimos (email en frío, España, B2B). El email tiene que VENDER: que el gerente piense «esto lo quiero yo».
 - 100 % PERSONALIZADO: salvo la firma, el enlace y la línea de baja, ninguna frase puede servir igual para otra empresa. Usa su nombre, sus servicios, su zona, sus herramientas, lo que dicen sus clientes. Si una frase se puede copiar a otro email, reescríbela.
 - Español de España, tuteo, seguro y directo, con energía pero sin sonar a publicidad. Plural de empresa («en ALDIA automatizamos», «vimos», «os montamos»), nunca «yo».
@@ -243,11 +277,12 @@ const PRUEBA_OTROS = `Cómo lo resolveríamos EN SU EMPRESA, en bloque visual co
 
 /** Reglas de redacción según el sector del lead: el caso Fun & Tickets solo se cuenta a turismo. */
 export const esTurismo = (sector?: string | null) => (sector || "").toLowerCase() === "turismo";
-const VIDEO_TURISMO = `«Aquí podéis ver en vídeo cómo lo montamos en Fun & Tickets: ${VIDEO_FT_URL}» (es el mismo caso de las cifras de arriba).`;
+const VIDEO_TURISMO = `«Por si os sirve de contexto, aquí está el caso de Fun & Tickets en vídeo: ${VIDEO_FT_URL}» (puedes variar las palabras, no el enlace).`;
 const VIDEO_OTROS = `«Y para que veáis hasta dónde llegamos, un ejemplo con un cliente nuestro, una agencia de turismo: ${VIDEO_FT_URL}». Preséntalo SOLO como muestra de la calidad del trabajo, dejando claro que es de otro sector: sin nombrar a la empresa, sin cifras y sin decir que es lo que haríamos con ellos.`;
-const estilo = (sector?: string | null) => ESTILO_BASE
-  .replace("@@PRUEBA@@", esTurismo(sector) ? PRUEBA_TURISMO : PRUEBA_OTROS)
-  .replace("@@VIDEO@@", esTurismo(sector) ? VIDEO_TURISMO : VIDEO_OTROS);
+const estilo = (sector?: string | null) => esTurismo(sector)
+  ? ESTILO_TURISMO.replace("@@VIDEO@@", VIDEO_TURISMO)
+  : ESTILO_BASE.replace("@@PRUEBA@@", PRUEBA_OTROS).replace("@@VIDEO@@", VIDEO_OTROS);
+void PRUEBA_TURISMO;   // estilo anterior de turismo (hasta el 17-12), se guarda como referencia
 
 export const EvaluacionSchema = z.object({
   nota: z.number().int().min(0).max(100).describe("Encaje con ALDIA de 0 a 100. 70 o más = merece escribirles."),
@@ -278,7 +313,7 @@ async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, u
 }
 
 export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[]): Promise<Evaluacion> {
-  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${CLIENTE_IDEAL}\n\n${estilo(lead.sector)}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
+  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${estilo(lead.sector)}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
   const user = `EMPRESA: ${lead.empresa}
 Sector buscado: ${lead.sector} · Tipo en Google: ${lead.tipo || "?"} · Zona: ${lead.ciudad || "?"}
 Google: ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas
@@ -299,8 +334,14 @@ ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}`;
 }
 
 const SeguimientoSchema = z.object({ cuerpo: z.string() });
+const SEGUIMIENTO_TURISMO = (n: 1 | 2) => `Ahora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). Mismo tono que el primero: profesional, sereno, sin vender y sin lenguaje comercial. Sin reprochar que no han contestado. Sin enlaces.
+${n === 1
+  ? `Seguimiento 1: 40-70 palabras. Aporta UN dato nuevo y útil del caso Fun & Tickets que no saliera en el primero y que encaje con su operativa (p. ej. las reseñas de todas las plataformas en un solo panel; unas 150 reservas al día que entran solas con un 99,96 % sin errores; unas 5 horas al día de trabajo manual menos). Después repite la pregunta del primer email, más fácil todavía: que se conteste con una palabra o una línea.`
+  : `Seguimiento 2 y último: 25-40 palabras. Entendemos que ahora no es prioridad; si en algún momento os viene bien que os contemos cómo lo hicimos en F&T, aquí estamos. Termina con: «¿Lo dejamos para más adelante?».`}
+Firma: «Un saludo,\\nGuille\\nALDIA Project · aldiaproject.es». Mantén la línea de baja del primer email al final.`;
+
 export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2) {
-  const system = `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
+  const system = esTurismo(lead.sector) ? `${SOBRE_ALDIA}\n\n${SEGUIMIENTO_TURISMO(n)}` : `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
     ? `Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: ${esTurismo(lead.sector) ? "una cifra del caso Fun & Tickets que no saliera en el primero" : "otra pieza concreta que montaríamos en su negocio (sin casos de otros sectores ni cifras)"}, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas. Personalizado a ESTA empresa: nada que sirva igual para otra.`
     : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja. En los seguimientos NO propongas llamada ni pongas el enlace de la auditoría: aporta una idea y pregunta si les encaja.`;
   const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
@@ -415,6 +456,8 @@ const cortar = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "�
 // pocos al día, solo en horario de oficina, separados, solo a direcciones del dominio de la empresa y freno si rebotan.
 // ---------------------------------------------------------------------
 export const NOTA_AUTO = 80;
+/** Turismo sale solo desde la nota mínima (17-12-2026, Guille: «100 % automático»); el resto de sectores, desde 80. */
+export const notaAuto = (sector?: string | null) => (esTurismo(sector) ? NOTA_MINIMA : NOTA_AUTO);
 /** Solo salen solos los borradores creados desde que existe el aviso «Sale solo» en la tarjeta: los anteriores esperan OK. */
 export const AUTO_DESDE = "2026-12-15T14:00:00Z";
 export const MARGEN_AUTO_H = 3;          // horas que la tarjeta está en Telegram antes de salir
@@ -422,7 +465,7 @@ export const REBOTES_FRENO = 2;          // rebotes en 3 días que paran el env�
 export const autoDia = (env: Env) => Number(env.LEADS_AUTO_DIA || 10);
 const FESTIVOS = /-(01-01|01-06|05-01|08-15|10-12|11-01|12-06|12-08|12-24|12-25|12-31)$/;
 const CASO_FT = /fun\s*(&|and|y)\s*tickets|43\.000|3\.500 horas|99,96/i;
-const LINEA_BAJA = /no volvemos a escribir/i;
+const LINEA_BAJA = /no (volvemos|volveremos) a escribir/i;
 
 /** ¿Estamos en horario de envío? Lunes a viernes no festivos, 11:30-13:30 y 16:00-18:30 de Madrid. */
 export function ventanaEnvio(d = new Date()) {
@@ -435,7 +478,8 @@ export function ventanaEnvio(d = new Date()) {
 /** Por qué este borrador NO puede salir solo (null = puede). Las respuestas a un cliente nunca salen solas. */
 export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if (m.canal !== "email" || !/^(primero|seguimiento[12])$/.test(m.tipo || "")) return "las respuestas las apruebas tú";
-  if ((lead.nota ?? 0) < NOTA_AUTO) return `nota por debajo de ${NOTA_AUTO}`;
+  if (m.tipo === "primero" && !sectorActivo(lead.sector)) return "de momento solo escribimos en frío a turismo";
+  if ((lead.nota ?? 0) < notaAuto(lead.sector)) return `nota por debajo de ${notaAuto(lead.sector)}`;
   const dom = (lead.email || "").toLowerCase().split("@")[1];
   if (!dom) return "no tiene email";
   if (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom))) return "el email no es del dominio de su web";
