@@ -591,6 +591,10 @@ export async function yaContactado(env: Env, lead: { id: string; email: string |
   if (q) {
     const r = await gmail(env, `messages?q=${encodeURIComponent(`in:sent (${q})`)}&maxResults=1`).catch(() => null);
     if (r?.messages?.length) return "Ya le escribimos desde Gmail";
+    // …o ellos nos escribieron alguna vez (17-12-2026): ya hay relación, no se les escribe en frío
+    const de = q.replace(/\bto:/g, "from:");
+    const r2 = await gmail(env, `messages?q=${encodeURIComponent(`in:anywhere (${de})`)}&maxResults=1`).catch(() => null);
+    if (r2?.messages?.length) return "Ya tenemos correos suyos en Gmail";
   }
   return null;
 }
