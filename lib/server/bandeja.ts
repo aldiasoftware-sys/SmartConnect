@@ -38,6 +38,9 @@ const PUBLICIDAD = /(^|\.)(hbomax\.com|microsoftadvertising\.com)$|^(learn|comms
 const SEGURIDAD = /(c[oó]digo|\bcode\b|\bPIN\b|contrase[ñn]a|password|inicio de sesi[oó]n|sign[- ]?in|nueva conexi[oó]n|new (login|sign)|alerta de seguridad|security alert|alerte de s[ée]curit[ée]|verifica|verify|two-step|2fa|acceso a tu cuenta)/i;
 const FACTURAS = /(factura|invoice|receipt|recibo|tu pago|your payment|payment (received|failed)|cargo|renovaci[oó]n|subscription renew|pedido confirmado)/i;
 const AUTOMATICO = /(citas|reservas|avisos|no-?reply|noreply|notifications?|mailer|bounce|newsletter|news|marketing|updates?|info|team|hello|support|soporte)@/i;
+/** Remitentes que nunca son una persona. Sin info@, hello@ o team@: muchos clientes escriben desde ahí (17-12: la
+ *  respuesta de Marga, de FollowMe Toledo, desde info@ acabó archivada en «Publicidad»). */
+const MAQUINA = /(no-?reply|noreply|notifications?|mailer|bounce|newsletter|news|marketing|updates?)@/i;
 
 export function clasificar(m: { de: string; asunto: string; lista: boolean }, esLead: boolean): keyof typeof CATEGORIAS {
   if (esLead) return "leads";
@@ -51,7 +54,7 @@ export function clasificar(m: { de: string; asunto: string; lista: boolean }, es
   if (REDES.test(dom)) return "redes";
   if (PUBLICIDAD.test(dom) && !HERRAMIENTAS.test(dom.split(".").slice(-2).join("."))) return "publicidad";
   if (HERRAMIENTAS.test(dom)) return "herramientas";
-  if (m.lista || AUTOMATICO.test(email)) return "publicidad";
+  if (m.lista || MAQUINA.test(email)) return "publicidad";
   return "personas";
 }
 

@@ -13,7 +13,7 @@ import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
-  AUTO_DESDE, MARGEN_AUTO_H, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, autoDia, getLead, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, ventanaEnvio,
+  SECTORES_ACTIVOS, AUTO_DESDE, MARGEN_AUTO_H, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, autoDia, getLead, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, ventanaEnvio,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
@@ -73,7 +73,7 @@ async function buscar(ctx: Ctx) {
       if (d) vistos.add(d);
       return true;
     }).map((p) => {
-      const motivo = descarteRapido(p, busqueda!.sector === "turismo" ? 15 : 3);
+      const motivo = descarteRapido(p, busqueda!.sector === "turismo" ? (/receptiv|dmc|incoming/i.test(busqueda!.consulta) ? 10 : 60) : 3);   // turismo: con equipo de guías hay cientos de reseñas; los receptivos B2B tienen pocas
       if (motivo) descartados++; else nuevos++;
       return {
         fuente: "google_maps", place_id: p.id, empresa: p.displayName?.text || "?", sector: busqueda!.sector, tipo: p.primaryTypeDisplayName?.text || busqueda!.consulta,
@@ -132,7 +132,7 @@ async function repartir(ctx: Ctx) {
   const { env } = ctx;
   let hueco = limiteDia(env) - (await tarjetasHoy(env));
   if (hueco <= 0) return { enviadas: 0 };
-  const leads = await db<Lead[]>(env, `leads?etapa=eq.cualificado&order=nota.desc&limit=${Math.min(hueco, 6)}&select=*`);
+  const leads = await db<Lead[]>(env, `leads?etapa=eq.cualificado&sector=in.(${SECTORES_ACTIVOS.join(",")})&order=nota.desc&limit=${Math.min(hueco, 6)}&select=*`);
   let enviadas = 0;
   for (const l of leads) {
     const m = (await db<Mensaje[]>(env, `lead_mensajes?lead_id=eq.${l.id}&canal=eq.email&tipo=eq.primero&estado=eq.borrador&select=*&limit=1`))[0];
