@@ -48,7 +48,9 @@ export function clasificar(m: { de: string; asunto: string; lista: boolean }, es
   const dom = email.split("@")[1] || "";
   if (CLIENTES.test(dom)) return AUTOMATICO.test(email) ? "clientesAuto" : "clientes";
   if (SEGURIDAD.test(m.asunto)) return "seguridad";
-  if (FACTURAS.test(m.asunto) && !LINKEDIN.test(dom)) return "facturas";
+  // Solo es «factura» si la manda una máquina: si la escribe una persona (18-12: Sandra, de TourReview, con
+  // «renovación» en el asunto, acabó archivada), pasa a «personas» y decide Claude Haiku.
+  if (FACTURAS.test(m.asunto) && !LINKEDIN.test(dom) && (m.lista || AUTOMATICO.test(email))) return "facturas";
   if (DISCORD.test(dom)) return "discord";
   if (LINKEDIN.test(dom)) return "linkedin";
   if (REDES.test(dom)) return "redes";
