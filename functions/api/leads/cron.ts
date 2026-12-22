@@ -13,7 +13,7 @@ import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
-  SECTORES_ACTIVOS, AUTO_DESDE, MARGEN_AUTO_H, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, autoDia, getLead, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, ventanaEnvio,
+  SECTORES_ACTIVOS, AUTO_DESDE, MARGEN_AUTO_H, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, autoDia, getLead, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, ventanaEnvio,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
@@ -115,6 +115,10 @@ async function buscar(ctx: Ctx) {
         await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
       }
     } catch (e: any) {
+      if (falloIA(e)) {                              // la culpa no es de la empresa: se queda «encontrado» para la próxima pasada
+        await avisarFalloIA(env, e).catch(() => null);
+        return { parado: String(e?.message || e).slice(0, 200), evaluados: hechos };
+      }
       await patchLead(env, lead.id, { nota: 0, etapa: "descartado", motivo: `Error al evaluar: ${String(e?.message || e).slice(0, 200)}` });
       hechos.push({ empresa: lead.empresa, nota: -1 });
     }
@@ -153,7 +157,15 @@ async function respuestas(ctx: Ctx) {
     const lead = porHilo.get(r.threadId)!;
     const hist = await historial(env, lead.id);
     await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "entrante", tipo: "respuesta", cuerpo: r.texto || "(vacío)", estado: "recibido", gmail_message_id: r.id });
-    const an = await analizarRespuesta(env, lead, hist, r.texto);
+    let an: Awaited<ReturnType<typeof analizarRespuesta>>;
+    try { an = await analizarRespuesta(env, lead, hist, r.texto); }
+    catch (e: any) {                                 // ya está guardada y no se volverá a leer: que al menos llegue el aviso
+      await patchLead(env, lead.id, { ultima_respuesta: r.fecha, proxima_accion: "Contestar a mano (la IA no pudo redactar)" });
+      const chat = chats(env)[0];
+      if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `💬 ${lead.empresa} ha contestado y no he podido preparar la respuesta (falla la IA). Contesta tú desde Gmail:\n\n${(r.texto || "(vacío)").slice(0, 1500)}` });
+      nuevas++;
+      continue;
+    }
     await db(env, `lead_mensajes?gmail_message_id=eq.${r.id}`, { method: "PATCH", body: { clasificacion: an.clasificacion } });
     if (an.clasificacion === "automatico") continue;      // fuera de la oficina, etc.: no cuenta como respuesta
     await patchLead(env, lead.id, {
@@ -190,7 +202,13 @@ async function seguimientos(ctx: Ctx) {
     const toca = (l.seguimientos === 0 && dias >= 3) || (l.seguimientos === 1 && dias >= 5);
     if (!toca || preparados >= 2) continue;
     const hist = await historial(env, l.id);
-    const cuerpo = await redactarSeguimiento(env, l, hist, (l.seguimientos + 1) as 1 | 2);
+    let cuerpo: string;
+    try { cuerpo = await redactarSeguimiento(env, l, hist, (l.seguimientos + 1) as 1 | 2); }
+    catch (e: any) {
+      if (!falloIA(e)) throw e;
+      await avisarFalloIA(env, e).catch(() => null);
+      return { preparados, perdidos, parado: String(e?.message || e).slice(0, 200) };
+    }
     const m = await nuevoMensaje(env, { lead_id: l.id, canal: "email", direccion: "saliente", tipo: `seguimiento${l.seguimientos + 1}`, cuerpo, estado: "borrador" });
     await enviarTarjeta(env, l, m, site(ctx));
     preparados++;

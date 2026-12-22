@@ -508,6 +508,22 @@ export async function rebotes(env: Env, dias = 3) {
   return (r.messages || []).length as number;
 }
 
+/** ¿El fallo es de la cuenta o del servicio de Claude (límite de gasto, saldo, clave, saturación) y no de la empresa evaluada? */
+export const falloIA = (e: any) => {
+  const t = String(e?.message || e);
+  return e instanceof Anthropic.APIConnectionError || (e instanceof Anthropic.APIError && ([401, 403, 408, 409, 429].includes(Number(e.status)) || Number(e.status) >= 500 || /usage limits|credit balance/i.test(t)));
+};
+/** Avisa por Telegram de que la IA no responde, como mucho una vez al día. */
+export async function avisarFalloIA(env: Env, e: any) {
+  const chat = chats(env)[0];
+  if (!chat) return;
+  const dia = hoyMadrid();
+  const previo = (await db<{ value: { dia?: string } }[]>(env, "app_settings?key=eq.leads_ia_aviso&select=value"))[0]?.value;
+  if (previo?.dia && previo.dia >= dia) return;   // con una fecha futura en «dia» se silencia hasta entonces
+  await tg(env, "sendMessage", { chat_id: chat, text: `🛑 ALDIA Leads está parado: Claude no responde, así que no hay tarjetas ni emails nuevos.\n\n${String(e?.message || e).slice(0, 300)}\n\nNo se pierde ninguna empresa: sigue solo cuando vuelva.` });
+  await db(env, "app_settings?on_conflict=key", { method: "POST", body: { key: "leads_ia_aviso", value: { dia }, updated_at: new Date().toISOString() }, prefer: "resolution=merge-duplicates" });
+}
+
 export type AjusteAuto = { pausa?: boolean; motivo?: string };
 export const ajusteAuto = async (env: Env) => ((await db<{ value: AjusteAuto }[]>(env, "app_settings?key=eq.leads_auto&select=value"))[0]?.value || {}) as AjusteAuto;
 export const guardarAjusteAuto = (env: Env, value: AjusteAuto) =>
