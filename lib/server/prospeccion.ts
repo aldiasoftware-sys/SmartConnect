@@ -30,7 +30,6 @@ export type Ctx = { request: Request; env: Env };
 
 export const MODEL = "claude-opus-5-5";
 export const NOTA_MINIMA = 70;
-export const limiteDia = (env: Env) => Number(env.LEADS_LIMITE_DIA || 15);
 export const AUDITORIA_URL = "https://aldiaproject.es/auditoria.html";
 /** Vídeo de la presentación de Fun & Tickets: el ejemplo de cliente (agencia de turismo) que va al final del primer email. */
 export const VIDEO_FT_URL = "https://www.youtube.com/watch?v=SUOxpAf6USU";
@@ -461,19 +460,24 @@ export const NOTA_AUTO = 80;
 export const notaAuto = (sector?: string | null) => (esTurismo(sector) ? NOTA_MINIMA : NOTA_AUTO);
 /** Solo salen solos los borradores creados desde que existe el aviso «Sale solo» en la tarjeta: los anteriores esperan OK. */
 export const AUTO_DESDE = "2026-12-15T14:00:00Z";
-export const MARGEN_AUTO_H = 3;          // horas que la tarjeta está en Telegram antes de salir
 export const REBOTES_FRENO = 2;          // rebotes en 3 días que paran el envío automático
 export const autoDia = (env: Env) => Number(env.LEADS_AUTO_DIA || 10);
 const FESTIVOS = /-(01-01|01-06|05-01|08-15|10-12|11-01|12-06|12-08|12-24|12-25|12-31)$/;
 const CASO_FT = /fun\s*(&|and|y)\s*tickets|43\.000|3\.500 horas|99,96/i;
 const LINEA_BAJA = /no (volvemos|volveremos) a escribir/i;
 
-/** ¿Estamos en horario de envío? Lunes a viernes no festivos, 11:30-13:30 y 16:00-18:30 de Madrid. */
-export function ventanaEnvio(d = new Date()) {
+/** Minutos que quedan de la jornada de envío (lunes a viernes no festivos, 9:30-18:30 de Madrid). 0 = fuera de horario. */
+export function minutosDeEnvio(d = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
   const min = Number(p.hour) * 60 + Number(p.minute);
-  if (p.weekday === "Sat" || p.weekday === "Sun" || FESTIVOS.test(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(d))) return false;
-  return (min >= 690 && min < 810) || (min >= 960 && min < 1110);
+  if (p.weekday === "Sat" || p.weekday === "Sun" || FESTIVOS.test(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(d))) return 0;
+  return min >= 570 && min < 1110 ? 1110 - min : 0;
+}
+/** Reparte los que faltan entre lo que queda de día, con algo de azar para que no salgan a intervalos fijos. */
+export function tocaEnviar(quedan: number, minutos: number, desdeUltimo: number | null, azar = Math.random()) {
+  if (quedan <= 0 || minutos <= 0) return false;
+  if (desdeUltimo === null) return azar < 0.4 || minutos < 480;      // el primero, entre las 9:30 y las 10:30
+  return desdeUltimo >= Math.max(15, (minutos / quedan) * (0.75 + azar * 0.4));
 }
 
 /** Por qué este borrador NO puede salir solo (null = puede). Las respuestas a un cliente nunca salen solas. */
@@ -541,7 +545,7 @@ export function tarjeta(lead: Lead, m: Mensaje, site: string) {
     m.asunto ? `<b>Asunto:</b> ${escH(m.asunto)}` : "",
     `<blockquote expandable>${escH(cortar(m.cuerpo, 2500))}</blockquote>`,
     "",
-    m.estado === "borrador" ? (motivoNoAuto(lead, m) ? `✋ Espera tu OK: ${escH(motivoNoAuto(lead, m)!)}.` : `⏱ Sale solo (L-V, 11:30-13:30 y 16:00-18:30) si no lo descartas antes.`) : "",
+    m.estado === "borrador" ? (motivoNoAuto(lead, m) ? `✋ Espera tu OK: ${escH(motivoNoAuto(lead, m)!)}.` : `⏱ Sale solo (L-V, de 9:30 a 18:30). No hace falta que lo apruebes.`) : "",
   ].filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""));
   const kb: { text: string; callback_data?: string; url?: string }[][] = [
     [{ text: "✅ Enviar", callback_data: `env:${m.id}` }, { text: "✏️ Cambiar", callback_data: `edi:${m.id}` }],
@@ -578,11 +582,6 @@ export async function nuevoMensaje(env: Env, body: Partial<Mensaje> & { lead_id:
 export const hoyMadrid = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
 
 /** Cuántas tarjetas de lead nuevo se han mandado hoy (para no pasar del límite diario). */
-export async function tarjetasHoy(env: Env) {
-  const desde = new Date(`${hoyMadrid()}T00:00:00+01:00`).toISOString();
-  const r = await db<{ id: string }[]>(env, `lead_mensajes?tipo=eq.primero&telegram_msg_id=not.is.null&created_at=gte.${desde}&select=id`);
-  return r.length;
-}
 
 // =====================================================================
 // 7. Acciones (las usan Telegram y el panel)

@@ -1,19 +1,19 @@
 // POST /api/leads/cron?tarea=buscar|repartir|respuestas|seguimientos · lo llama n8n con la cabecera x-leads-secret.
 //   buscar        coge la siguiente búsqueda pendiente, trae 20 empresas de Google Maps y evalúa hasta LOTE nuevas
 //                 (auditoría de su web + Claude). Las de nota ≥ 70 quedan «cualificado» con su borrador.
-//   repartir      08:30: manda a Telegram los cualificados, los más antiguos primero, hasta el límite diario; salen solos 3 h después.
+//   repartir      08:30: a Telegram SOLO los que no pueden salir solos (motivoNoAuto), por si quieres aprobarlos; el resto no pide nada.
 //   respuestas    lee Gmail: cada respuesta de un lead se clasifica, se prepara la contestación y va a Telegram.
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
-//   enviar        envío automático: como mucho UN email por pasada, de los borradores que llevan 3 h en Telegram sin que
-//                 nadie los pare. Solo en horario de oficina, con tope diario y freno si hay rebotes (ver prospeccion.ts).
+//   enviar        envío automático, sin aprobación (25-12-2026): como mucho UN email por pasada, repartidos de 9:30 a 18:30, L-V,
+//                 con tope diario y freno si hay rebotes (ver prospeccion.ts). Después avisa por Telegram sin sonido.
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
 import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
-  historial, limiteDia, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tarjetasHoy, tg, chats,
-  SECTORES_ACTIVOS, AUTO_DESDE, MARGEN_AUTO_H, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, autoDia, getLead, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, ventanaEnvio,
+  historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
+  SECTORES_ACTIVOS, AUTO_DESDE, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, autoDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
@@ -105,13 +105,12 @@ async function buscar(ctx: Ctx) {
         email, emails: a.emails, contacto_nombre: ev.contacto_nombre, whatsapp: a.whatsapp, linkedin_url: a.linkedin,
         auditoria: { ...a, texto: a.texto.slice(0, 3000), resenasGoogle: resenas },
         etapa: bueno ? "cualificado" : "descartado",
-        proxima_accion: bueno ? "Aprobar el primer email" : ev.nota >= NOTA_MINIMA ? "Buen encaje pero sin email: buscar contacto (LinkedIn/teléfono)" : null,
+        proxima_accion: bueno ? "El primer email sale solo" : ev.nota >= NOTA_MINIMA ? "Buen encaje pero sin email: buscar contacto (LinkedIn/teléfono)" : null,
       });
       hechos.push({ empresa: lead.empresa, nota: ev.nota });
       if (bueno) {
         if (busqueda) await db(env, `lead_busquedas?id=eq.${busqueda.id}`, { method: "PATCH", body: { cualificados: busqueda.cualificados + 1 } });
-        // Se queda «cualificado»: a las 08:30 `repartir` manda las tarjetas, primero las más antiguas (17-12-2026). Antes la
-        // búsqueda nocturna mandaba las suyas y se comía el cupo del día, y las de días anteriores no salían nunca.
+        // Se queda «cualificado» con su borrador: `enviar` lo coge cuando le toque, los más antiguos primero.
         await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
       }
     } catch (e: any) {
@@ -129,16 +128,13 @@ async function buscar(ctx: Ctx) {
 // ---------------------------------------------------------------------
 async function repartir(ctx: Ctx) {
   const { env } = ctx;
-  let hueco = Math.min(limiteDia(env), autoDia(env)) - (await tarjetasHoy(env));   // tantas tarjetas como emails pueden salir hoy
-  if (hueco <= 0) return { enviadas: 0 };
-  const leads = await db<Lead[]>(env, `leads?etapa=eq.cualificado&sector=in.(${SECTORES_ACTIVOS.join(",")})&order=created_at.asc,nota.desc&limit=${hueco}&select=*`);
+  const cola = await db<(Mensaje & { leads: Lead })[]>(env, `lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=eq.primero&telegram_msg_id=is.null&leads.etapa=eq.cualificado&leads.sector=in.(${SECTORES_ACTIVOS.join(",")})&order=created_at.asc&limit=100&select=*,leads!inner(*)`);
   let enviadas = 0;
-  for (const l of leads) {
-    const m = (await db<Mensaje[]>(env, `lead_mensajes?lead_id=eq.${l.id}&canal=eq.email&tipo=eq.primero&estado=eq.borrador&select=*&limit=1`))[0];
-    if (!m) continue;
-    await enviarTarjeta(env, l, m, site(ctx));
-    await patchLead(env, l.id, { etapa: "pendiente" });
-    enviadas++; hueco--;
+  for (const { leads: lead, ...m } of cola) {
+    if (enviadas >= 5 || !motivoNoAuto(lead, m)) continue;
+    await enviarTarjeta(env, lead, m, site(ctx));
+    await patchLead(env, lead.id, { etapa: "pendiente" });
+    enviadas++;
   }
   return { enviadas };
 }
@@ -210,7 +206,7 @@ async function seguimientos(ctx: Ctx) {
       return { preparados, perdidos, parado: String(e?.message || e).slice(0, 200) };
     }
     const m = await nuevoMensaje(env, { lead_id: l.id, canal: "email", direccion: "saliente", tipo: `seguimiento${l.seguimientos + 1}`, cuerpo, estado: "borrador" });
-    await enviarTarjeta(env, l, m, site(ctx));
+    if (motivoNoAuto(l, m)) await enviarTarjeta(env, l, m, site(ctx));   // el resto sale solo, sin pedir nada
     preparados++;
   }
   return { preparados, perdidos };
@@ -221,12 +217,12 @@ async function seguimientos(ctx: Ctx) {
 async function enviarSolos(ctx: Ctx) {
   const { env } = ctx;
   if ((await ajusteAuto(env)).pausa) return { enviado: null, motivo: "en pausa" };
-  if (!ventanaEnvio()) return { enviado: null, motivo: "fuera de horario" };
+  const minutos = minutosDeEnvio();
+  if (!minutos) return { enviado: null, motivo: "fuera de horario" };
   const desde = new Date(`${hoyMadrid()}T00:00:00+01:00`).toISOString();
   const hoy = await db<{ enviado_at: string }[]>(env, `lead_mensajes?estado=eq.enviado&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&enviado_at=gte.${desde}&select=enviado_at&order=enviado_at.desc`);
   if (hoy.length >= autoDia(env)) return { enviado: null, motivo: "tope del día" };
-  if (hoy[0] && Date.now() - Date.parse(hoy[0].enviado_at) < 12 * 60_000) return { enviado: null, motivo: "acaba de salir otro" };
-  if (Math.random() < 0.45) return { enviado: null, motivo: "pasada en blanco (para que no salgan a intervalos fijos)" };
+  if (!tocaEnviar(autoDia(env) - hoy.length, minutos, hoy[0] ? (Date.now() - Date.parse(hoy[0].enviado_at)) / 60_000 : null)) return { enviado: null, motivo: "aún no toca (se reparten por el día)" };
   const chat = chats(env)[0];
   const devueltos = await rebotes(env);
   if (devueltos >= REBOTES_FRENO) {
@@ -234,11 +230,11 @@ async function enviarSolos(ctx: Ctx) {
     if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 He parado el envío automático: ${devueltos} correos devueltos en 3 días, y eso pone en riesgo la cuenta de Gmail. Mira los rebotes en la bandeja y escribe /seguir cuando quieras reanudar. Tus aprobaciones a mano siguen funcionando.` });
     return { enviado: null, motivo: "freno por rebotes" };
   }
-  const antes = new Date(Date.now() - MARGEN_AUTO_H * 3600_000).toISOString();
-  const cola = await db<Mensaje[]>(env, `lead_mensajes?estado=eq.borrador&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&telegram_msg_id=not.is.null&created_at=lte.${antes}&created_at=gte.${AUTO_DESDE}&order=created_at.asc&limit=8&select=*`);
-  for (const m of cola) {
-    const lead = await getLead(env, m.lead_id);
-    if (!lead || lead.etapa !== (m.tipo === "primero" ? "pendiente" : "contactado") || motivoNoAuto(lead, m)) continue;
+  const cola = await db<(Mensaje & { leads: Lead })[]>(env, `lead_mensajes?estado=eq.borrador&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&created_at=gte.${AUTO_DESDE}&leads.etapa=in.(cualificado,pendiente,contactado)&order=created_at.asc&limit=100&select=*,leads!inner(*)`);
+  let intentos = 0;
+  for (const { leads: lead, ...m } of cola) {
+    if ((m.tipo === "primero") !== (lead.etapa !== "contactado") || motivoNoAuto(lead, m)) continue;
+    if (++intentos > 4) break;                        // límite de subpeticiones de Cloudflare: el resto, en otra pasada
     const marcar = (text: string) => chat && m.telegram_msg_id ? tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: m.telegram_msg_id, reply_markup: { inline_keyboard: [[{ text, callback_data: "nada" }]] } }).catch(() => null) : null;
     const mx = await recibeCorreo(lead.email!.split("@")[1]);
     if (mx === null) continue;                        // no se ha podido comprobar: se intenta en otra pasada
@@ -251,6 +247,7 @@ async function enviarSolos(ctx: Ctx) {
     try {
       await aprobarYEnviar(env, m.id, "auto");
       await marcar(`✅ Enviado solo a ${lead.email}`);
+      if (chat && !m.telegram_msg_id) await tg(env, "sendMessage", { chat_id: chat, disable_notification: true, link_preview_options: { is_disabled: true }, text: `✅ ${m.tipo === "primero" ? "Email" : "Seguimiento"} enviado a ${lead.empresa} (${lead.email}) · ${hoy.length + 1} de ${autoDia(env)} hoy\n${site(ctx)}/leads?id=${lead.id}` }).catch(() => null);
       return { enviado: lead.empresa, hoy: hoy.length + 1 };
     } catch (e: any) {
       const motivo = String(e?.message || e).slice(0, 200);
