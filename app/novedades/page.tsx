@@ -63,7 +63,7 @@ export default function NovedadesPage() {
 
           <div className="mx-stats">
             <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Emails enviados</span><span className="mx-ico"><Send /></span></div><div className="mx-stat-value">{d.cifras.enviados}</div><div className="mx-stat-sub">desde la revisión anterior · {d.cifras.seguimientos} seguimientos</div></div>
-            <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Respuestas</span><span className="mx-ico ok"><MessageCircle /></span></div><div className="mx-stat-value">{d.cifras.respuestas}</div><div className="mx-stat-sub">{d.cifras.conversaciones} conversaciones abiertas</div></div>
+            <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Empresas que contestan</span><span className="mx-ico ok"><MessageCircle /></span></div><div className="mx-stat-value">{d.cifras.respuestas}</div><div className="mx-stat-sub">{d.cifras.conversaciones} conversaciones abiertas</div></div>
             <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Listos para salir</span><span className="mx-ico ink"><Mail /></span></div><div className="mx-stat-value">{d.cifras.listos}</div><div className="mx-stat-sub">{d.cifras.porEvaluar} empresas por evaluar</div></div>
             <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Correos recibidos</span><span className="mx-ico"><Inbox /></span></div><div className="mx-stat-value">{d.correo.total}</div><div className="mx-stat-sub">{Object.entries(d.correo.etiquetas).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${n} ${k}`).join(" · ")}</div></div>
           </div>
