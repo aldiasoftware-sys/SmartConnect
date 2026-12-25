@@ -1,12 +1,15 @@
 // POST /api/leads/accion · lo usa el panel Leads (solo equipo, con su sesión de Supabase).
 // { accion: "enviar" | "descartar" | "otra", mensaje, indicacion? }   lo mismo que los botones de Telegram
 // { accion: "guardar", mensaje, asunto?, cuerpo }                         editar un borrador a mano
+// { accion: "revisar" }                                                  hacer ahora la revisión diaria (Novedades)
 // { accion: "anadir", web, sector? }                                      evaluar ya una empresa que conocéis (por su web)
 import { json, teamUser } from "../../../lib/server/nl";
 import {
   Env, NOTA_MINIMA, aprobarYEnviar, auditarWeb, descartar, dominioDe, evaluar, getMensaje, nuevoMensaje, otraVersion,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
+import { revisionDiaria } from "../../../lib/server/diario";
+import { procesarRespuesta } from "./cron";
 
 type Ctx = { request: Request; env: Env };
 
@@ -20,6 +23,7 @@ export async function onRequestPost(ctx: Ctx) {
       case "enviar": return json({ ok: true, ...(await aprobarYEnviar(env, b.mensaje, quien)) });
       case "descartar": return json({ ok: true, mensaje: await descartar(env, b.mensaje, quien) });
       case "otra": return json({ ok: true, mensaje: await otraVersion(env, b.mensaje, b.indicacion || undefined) });
+      case "revisar": return json({ ok: true, ...(await revisionDiaria(env, new URL(ctx.request.url).origin, (l, r) => procesarRespuesta(ctx, l, r))) });
       case "guardar": {
         const m = await getMensaje(env, b.mensaje);
         if (!m || m.estado !== "borrador") throw new Error("Solo se pueden cambiar borradores");

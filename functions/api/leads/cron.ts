@@ -6,6 +6,7 @@
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
+//   diario        08:30: revisa todo el correo, pone al día las fichas y deja el informe en Novedades (lib/server/diario.ts).
 //   enviar        envío automático, sin aprobación (25-12-2026): como mucho UN email por pasada, repartidos de 9:30 a 18:30, L-V,
 //                 con tope diario y freno si hay rebotes (ver prospeccion.ts). Después avisa por Telegram sin sonido.
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
@@ -18,6 +19,7 @@ import {
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
+import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
 const site = (ctx: Ctx) => new URL(ctx.request.url).origin;
@@ -45,6 +47,7 @@ export async function onRequestPost(ctx: Ctx) {
       const hilos = new Set((await db<{ gmail_thread_id: string }[]>(ctx.env, "leads?gmail_thread_id=not.is.null&select=gmail_thread_id")).map((l) => l.gmail_thread_id));
       return json({ ok: true, calendly, bandeja: await ordenarBandeja(ctx.env, { hilosLeads: hilos }) });
     }
+    if (tarea === "diario") return json({ ok: true, ...(await revisionDiaria(env, site(ctx), (l, r) => procesarRespuesta(ctx, l, r))) });
     if (tarea === "seguimientos") return json({ ok: true, ...(await seguimientos(ctx)) });
     return json({ ok: false, error: "tarea desconocida" }, 400);
   } catch (e: any) {
@@ -151,36 +154,41 @@ async function respuestas(ctx: Ctx) {
   let nuevas = 0;
   for (const r of llegadas.filter((m) => !vistos.has(m.id)).slice(0, 2)) {   // Claude tarda: 2 por pasada
     const lead = porHilo.get(r.threadId)!;
-    const hist = await historial(env, lead.id);
-    await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "entrante", tipo: "respuesta", cuerpo: r.texto || "(vacío)", estado: "recibido", gmail_message_id: r.id });
-    let an: Awaited<ReturnType<typeof analizarRespuesta>>;
-    try { an = await analizarRespuesta(env, lead, hist, r.texto); }
-    catch (e: any) {                                 // ya está guardada y no se volverá a leer: que al menos llegue el aviso
-      await patchLead(env, lead.id, { ultima_respuesta: r.fecha, proxima_accion: "Contestar a mano (la IA no pudo redactar)" });
-      const chat = chats(env)[0];
-      if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `💬 ${lead.empresa} ha contestado y no he podido preparar la respuesta (falla la IA). Contesta tú desde Gmail:\n\n${(r.texto || "(vacío)").slice(0, 1500)}` });
-      nuevas++;
-      continue;
-    }
-    await db(env, `lead_mensajes?gmail_message_id=eq.${r.id}`, { method: "PATCH", body: { clasificacion: an.clasificacion } });
-    if (an.clasificacion === "automatico") continue;      // fuera de la oficina, etc.: no cuenta como respuesta
-    await patchLead(env, lead.id, {
-      etapa: an.etapa, ultima_respuesta: r.fecha, proxima_accion: an.proxima_accion,
-      ...(an.whatsapp ? { whatsapp: an.whatsapp } : {}),
-    });
-    nuevas++;
-    const icono = { interesado: "🔥", pregunta: "❓", mas_adelante: "⏳", no: "🚫", baja: "🚫", automatico: "🤖" }[an.clasificacion];
-    if (an.cuerpo) {
-      const m = await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "respuesta", cuerpo: an.cuerpo, estado: "borrador" });
-      const chat = chats(env)[0];
-      if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `${icono} ${lead.empresa} ha contestado: ${an.resumen}`, disable_notification: false });
-      await enviarTarjeta(env, { ...lead, whatsapp: an.whatsapp || lead.whatsapp }, m, site(ctx));
-    } else {
-      const chat = chats(env)[0];
-      if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `${icono} ${lead.empresa}: ${an.resumen}\n(No hace falta contestar; lo he movido a «${an.etapa}».)` });
-    }
+    if (await procesarRespuesta(ctx, lead, r)) nuevas++;
   }
   return { nuevas };
+}
+
+/** Guarda la respuesta de un lead, la clasifica, mueve su ficha y manda el borrador de contestación a Telegram. false = era automática. */
+export async function procesarRespuesta(ctx: Ctx, lead: Lead, r: Respuesta) {
+  const { env } = ctx;
+  const hist = await historial(env, lead.id);
+  await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "entrante", tipo: "respuesta", cuerpo: r.texto || "(vacío)", estado: "recibido", gmail_message_id: r.id });
+  let an: Awaited<ReturnType<typeof analizarRespuesta>>;
+  try { an = await analizarRespuesta(env, lead, hist, r.texto); }
+  catch (e: any) {                                 // ya está guardada y no se volverá a leer: que al menos llegue el aviso
+    await patchLead(env, lead.id, { ultima_respuesta: r.fecha, proxima_accion: "Contestar a mano (la IA no pudo redactar)" });
+    const chat = chats(env)[0];
+    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `💬 ${lead.empresa} ha contestado y no he podido preparar la respuesta (falla la IA). Contesta tú desde Gmail:\n\n${(r.texto || "(vacío)").slice(0, 1500)}` });
+    return true;
+  }
+  await db(env, `lead_mensajes?gmail_message_id=eq.${r.id}`, { method: "PATCH", body: { clasificacion: an.clasificacion } });
+  if (an.clasificacion === "automatico") return false;      // fuera de la oficina, etc.: no cuenta como respuesta
+  await patchLead(env, lead.id, {
+    etapa: an.etapa, ultima_respuesta: r.fecha, proxima_accion: an.proxima_accion,
+    ...(an.whatsapp ? { whatsapp: an.whatsapp } : {}),
+  });
+  const icono = { interesado: "🔥", pregunta: "❓", mas_adelante: "⏳", no: "🚫", baja: "🚫", automatico: "🤖" }[an.clasificacion];
+  if (an.cuerpo) {
+    const m = await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "respuesta", cuerpo: an.cuerpo, estado: "borrador" });
+    const chat = chats(env)[0];
+    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `${icono} ${lead.empresa} ha contestado: ${an.resumen}`, disable_notification: false });
+    await enviarTarjeta(env, { ...lead, whatsapp: an.whatsapp || lead.whatsapp }, m, site(ctx));
+  } else {
+    const chat = chats(env)[0];
+    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `${icono} ${lead.empresa}: ${an.resumen}\n(No hace falta contestar; lo he movido a «${an.etapa}».)` });
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------
@@ -188,7 +196,7 @@ const DIAS = 864e5;
 async function seguimientos(ctx: Ctx) {
   const { env } = ctx;
   const ahora = Date.now();
-  const contactados = await db<Lead[]>(env, "leads?etapa=eq.contactado&ultima_respuesta=is.null&ultimo_envio=not.is.null&order=ultimo_envio.asc&limit=30&select=*");
+  const contactados = await db<Lead[]>(env, "leads?etapa=eq.contactado&nota=not.is.null&ultima_respuesta=is.null&ultimo_envio=not.is.null&order=ultimo_envio.asc&limit=30&select=*");
   let preparados = 0, perdidos = 0;
   for (const l of contactados) {
     const dias = (ahora - Date.parse(l.ultimo_envio!)) / DIAS;

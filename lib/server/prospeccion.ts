@@ -410,7 +410,7 @@ export async function ultimoMessageId(env: Env, threadId: string) {
   return (last?.payload?.headers || []).find((h: any) => /^message-id$/i.test(h.name))?.value || null;
 }
 
-function textoDe(payload: any): string {
+export function textoDe(payload: any): string {
   if (!payload) return "";
   if (payload.mimeType === "text/plain" && payload.body?.data) return decodeB64(payload.body.data);
   for (const p of payload.parts || []) { const t = textoDe(p); if (t) return t; }
