@@ -555,7 +555,7 @@ export function tocaEnviar(quedan: number, minutos: number, desdeUltimo: number 
 /** Por qué este borrador NO puede salir solo (null = puede). Las respuestas a un cliente nunca salen solas. */
 export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if (m.canal !== "email" || !/^(primero|seguimiento[12])$/.test(m.tipo || "")) return "las respuestas las apruebas tú";
-  if (m.tipo === "primero" && !sectorActivo(lead.sector)) return "de momento solo escribimos en frío a turismo";
+  if (!sectorActivo(lead.sector)) return "de momento solo escribimos en frío a turismo";
   if (m.tipo === "primero" && (lead.nota ?? 0) < notaAuto(lead.sector)) return `nota por debajo de ${notaAuto(lead.sector)}`;
   const dom = (lead.email || "").toLowerCase().split("@")[1];
   if (!dom) return "no tiene email";

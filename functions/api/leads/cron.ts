@@ -308,6 +308,10 @@ async function seguimientos(ctx: Ctx) {
     if (esperando.has(l.id)) continue;   // ya hay uno preparado
     if (perdidos >= 10) break;
     if (l.seguimientos >= 2 && dias >= 7) { await patchLead(env, l.id, { etapa: "perdido", proxima_accion: null, notas: [l.notas, "Sin respuesta tras 2 seguimientos."].filter(Boolean).join("\n") }); perdidos++; continue; }
+    if (!SECTORES_ACTIVOS.includes(l.sector || "")) {   // sectores que ya no trabajamos: sin seguimiento, y se cierran a los 15 días
+      if (dias >= 15) { await patchLead(env, l.id, { etapa: "perdido", proxima_accion: null, notas: [l.notas, "Sin respuesta; sector en pausa."].filter(Boolean).join("\n") }); perdidos++; }
+      continue;
+    }
     const toca = (l.seguimientos === 0 && dias >= 3) || (l.seguimientos === 1 && dias >= 5);
     if (!toca || preparados >= 2 || esperando.size + preparados >= tope) continue;   // como mucho, los de un día en cola
     const hist = await historial(env, l.id);
