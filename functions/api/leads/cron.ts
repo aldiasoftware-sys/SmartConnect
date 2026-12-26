@@ -176,7 +176,7 @@ const LOTE_RADAR = 3;           // webs por pasada (Cloudflare limita las petici
 const RELEER_DIAS = 14;
 async function radar(ctx: Ctx) {
   const { env } = ctx;
-  const base = "leads?sector=eq.turismo&fuente=eq.google_maps&web=not.is.null&ultimo_envio=is.null&or=(etapa.in.(encontrado,cualificado),and(etapa.eq.descartado,nota.gte.55))";
+  const base = "leads?sector=eq.turismo&fuente=eq.google_maps&web=not.is.null&ultimo_envio=is.null&or=(etapa.in.(encontrado,cualificado,pendiente),and(etapa.eq.descartado,nota.gte.55))";
   let lote = await db<Lead[]>(env, `${base}&auditoria->>radar_visto=is.null&order=nota.desc.nullslast,created_at.asc&limit=${LOTE_RADAR}&select=*`);
   if (!lote.length) lote = await db<Lead[]>(env, `${base}&auditoria->>radar_visto=lt.${new Date(Date.now() - RELEER_DIAS * 864e5).toISOString()}&order=auditoria->>radar_visto.asc&limit=${LOTE_RADAR}&select=*`);
   const pistas: string[] = [], recuperadas: string[] = [];
@@ -193,7 +193,7 @@ async function radar(ctx: Ctx) {
     const repetida = /^(Repetida|Correo devuelto|El dominio)/.test(l.motivo || "");
     const nota = l.nota ?? 0;
     const conEmail = l.etapa === "descartado" && nota >= NOTA_MINIMA && !l.email && emails.length > 0;
-    const conSenal = (l.etapa === "cualificado" || (l.etapa === "descartado" && nota < NOTA_MINIMA)) && !previa.radar && (pista?.fuerza ?? 0) >= 2;
+    const conSenal = (l.etapa === "cualificado" || l.etapa === "pendiente" || (l.etapa === "descartado" && nota < NOTA_MINIMA)) && !previa.radar && (pista?.fuerza ?? 0) >= 2;
     const otra = !previa.radar_reev && !repetida && (conEmail || conSenal);
     if (otra) {
       await db(env, `lead_mensajes?lead_id=eq.${l.id}&estado=eq.borrador`, { method: "PATCH", body: { estado: "descartado", error: "Se reescribe con la señal del radar" } });
