@@ -9,6 +9,7 @@ import type { EnVivo } from "@/lib/server/enVivo";
 const TAREAS: Record<string, string> = { enviar: "Envío", respuestas: "Respuestas", radar: "Radar", buscar: "Búsqueda y notas", seguimientos: "Seguimientos", bandeja: "Bandeja", repartir: "Reparto", diario: "Revisión diaria", calendly: "Calendly" };
 const TIPO: Record<string, string> = { primero: "Primer email", seguimiento1: "Seguimiento 1", seguimiento2: "Seguimiento 2" };
 const COLOR: Record<TipoSenal, string> = { empleo: "info", quejas: "warn", crecimiento: "ok" };
+const FILA = { textAlign: "left", cursor: "pointer", width: "100%", font: "inherit", color: "inherit" } as const;
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
 const cuando = (iso: string) => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
@@ -43,7 +44,8 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
   const salen = d.cola.filter((c) => !c.pega);
   const conSenal = salen.filter((c) => c.radar).length;
   const estado = d.pausa ? ["bad", "En pausa"] : d.horario ? ["ok", "Enviando"] : ["", "Fuera de horario"];
-  const lista = todos ? d.cola : d.cola.slice(0, 12);
+  const orden = [...salen, ...d.cola.filter((c) => c.pega)];   // las que esperan OK no ocupan turno
+  const lista = todos ? orden : orden.slice(0, 12);
 
   return (
     <>
@@ -66,7 +68,7 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
           {!d.cola.length && <p className="text-sm text-muted">No hay emails preparados. La búsqueda de esta noche traerá más.</p>}
           <div className="lc-list">
             {lista.map((c) => (
-              <button key={`${c.id}${c.tipo}`} className="lc-item" style={{ textAlign: "left", cursor: "pointer", width: "100%" }} onClick={() => abrir(c.id)}>
+              <button key={`${c.id}${c.tipo}`} className="lc-item" style={FILA} onClick={() => abrir(c.id)}>
                 <div className="lc-top"><b>{c.empresa}</b><span>{[TIPO[c.tipo], c.ciudad, c.nota && `nota ${c.nota}`].filter(Boolean).join(" · ")}</span></div>
                 {(c.radar || c.pega) && <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
                   {c.radar && <><Senal r={c.radar} /><span className="text-xs text-secondary">{c.radar.resumen}</span></>}
@@ -81,20 +83,20 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
         <div className="card">
           <h3 className="section-title">Enviados hoy</h3>
           {!d.hoy.length ? <p className="text-sm text-muted">Hoy no ha salido ninguno{d.horario ? " todavía" : ""}.</p> : (
-            <div className="lc-list">{d.hoy.map((h, i) => <button key={i} className="lc-item" style={{ textAlign: "left", cursor: "pointer", width: "100%" }} onClick={() => abrir(h.id)}><div className="lc-top"><b>{h.empresa}</b><span>{hora(h.at)}</span></div></button>)}</div>
+            <div className="lc-list">{d.hoy.map((h, i) => <button key={i} className="lc-item" style={FILA} onClick={() => abrir(h.id)}><div className="lc-top"><b>{h.empresa}</b><span>{hora(h.at)}</span></div></button>)}</div>
           )}
 
           <h3 className="section-title" style={{ marginTop: "1.5rem" }}>Qué señal funciona mejor</h3>
-          {(Object.keys(SENALES) as TipoSenal[]).map((t) => {
+          <div className="lc-list">{(Object.keys(SENALES) as TipoSenal[]).map((t) => {
             const p = d.pesos[t];
             return <div key={t} className="lc-item"><div className="lc-top"><b>{SENALES[t]}</b><span>{p?.enviados ? `${p.positivas} conversaciones de ${p.enviados} emails` : "aún sin envíos"}</span></div></div>;
-          })}
+          })}</div>
 
           <h3 className="section-title" style={{ marginTop: "1.5rem" }}>Qué ha hecho el sistema</h3>
           {!d.tareas.length && <p className="text-sm text-muted">Sin actividad registrada todavía.</p>}
-          {d.tareas.map((t) => (
+          <div className="lc-list">{d.tareas.map((t) => (
             <div key={t.tarea} className="lc-item"><div className="lc-top"><b>{TAREAS[t.tarea] || t.tarea}</b><span>{cuando(t.at)}</span></div><p className="text-xs" style={{ margin: "4px 0 0", lineHeight: 1.45, color: t.ok ? "var(--text-secondary)" : "var(--bad)", overflowWrap: "anywhere" }}>{t.texto}</p></div>
-          ))}
+          ))}</div>
         </div>
       </div>
 
@@ -104,7 +106,7 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
           <p className="text-sm text-secondary" style={{ margin: "4px 0 8px" }}>Se evalúan las primeras esta noche. Solo las que pasan de 70 reciben un email.</p>
           <div className="lc-list">
             {d.porEvaluar.map((e) => (
-              <button key={e.id} className="lc-item" style={{ textAlign: "left", cursor: "pointer", width: "100%" }} onClick={() => abrir(e.id)}>
+              <button key={e.id} className="lc-item" style={FILA} onClick={() => abrir(e.id)}>
                 <div className="lc-top"><b>{e.empresa}</b><span>{[e.ciudad, e.resenas && `${e.resenas} reseñas`].filter(Boolean).join(" · ")}</span></div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}><Senal r={e.radar} /><span className="text-xs text-secondary">{e.radar.resumen}</span></div>
               </button>

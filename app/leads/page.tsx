@@ -83,12 +83,12 @@ export default function LeadsPage() {
         </div>
       </div>
 
-      <div className="grid-4" style={{ marginBottom: "1.25rem" }}>
+      {vista !== "vivo" && <div className="grid-4" style={{ marginBottom: "1.25rem" }}>
         <div className="card kpi"><div className="kpi-label">Analizadas <Search /></div><div className="kpi-value">{analizadas}</div><div className="kpi-sub">{n(["cualificado", "pendiente", "contactado", "respondio", "reunion", "propuesta", "ganado", "perdido", "baja"])} con nota ≥ 70</div></div>
         <div className="card kpi"><div className="kpi-label">Contactadas <Mail /></div><div className="kpi-value">{contactados}</div><div className="kpi-sub">{n(["pendiente", "cualificado"])} preparadas para salir</div></div>
         <div className="card kpi"><div className="kpi-label">Respuestas <Flame /></div><div className="kpi-value">{contactados ? `${Math.round((respondieron / contactados) * 100)}%` : "—"}</div><div className="kpi-sub">{respondieron} han contestado</div></div>
         <div className="card kpi"><div className="kpi-label">En juego <Trophy /></div><div className="kpi-value">{euros(enJuego) || "—"}</div><div className="kpi-sub">{n(["reunion"])} reuniones · {n(["ganado"])} ganados</div></div>
-      </div>
+      </div>}
 
       <div style={{ display: "flex", gap: 6, marginBottom: "1rem", flexWrap: "wrap" }}>
         {([["vivo", "En vivo"], ["embudo", "Embudo"], ["revisar", `Descartadas (${n(["descartado", "perdido", "baja"])})`], ["busquedas", `Búsquedas (${busquedas.filter((b) => b.estado !== "hecho").length} pendientes)`]] as const).map(([id, label]) => (
