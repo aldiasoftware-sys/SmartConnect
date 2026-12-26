@@ -2,6 +2,7 @@
 // { accion: "enviar" | "descartar" | "otra", mensaje, indicacion? }   lo mismo que los botones de Telegram
 // { accion: "guardar", mensaje, asunto?, cuerpo }                         editar un borrador a mano
 // { accion: "revisar" }                                                  hacer ahora la revisión diaria (Novedades)
+// { accion: "vivo" }                                                     estado del motor para Leads › En vivo
 // { accion: "anadir", web, sector? }                                      evaluar ya una empresa que conocéis (por su web)
 import { json, teamUser } from "../../../lib/server/nl";
 import {
@@ -9,6 +10,7 @@ import {
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { revisionDiaria } from "../../../lib/server/diario";
+import { estadoEnVivo } from "../../../lib/server/enVivo";
 import { procesarRespuesta } from "./cron";
 
 type Ctx = { request: Request; env: Env };
@@ -23,6 +25,7 @@ export async function onRequestPost(ctx: Ctx) {
       case "enviar": return json({ ok: true, ...(await aprobarYEnviar(env, b.mensaje, quien)) });
       case "descartar": return json({ ok: true, mensaje: await descartar(env, b.mensaje, quien) });
       case "otra": return json({ ok: true, mensaje: await otraVersion(env, b.mensaje, b.indicacion || undefined) });
+      case "vivo": return json({ ok: true, ...(await estadoEnVivo(env)) });
       case "revisar": return json({ ok: true, ...(await revisionDiaria(env, new URL(ctx.request.url).origin, (l, r) => procesarRespuesta(ctx, l, r))) });
       case "guardar": {
         const m = await getMensaje(env, b.mensaje);
@@ -47,7 +50,7 @@ export async function onRequestPost(ctx: Ctx) {
         const [lead] = await db<{ id: string }[]>(env, "leads", { method: "POST", prefer: "return=representation", body: {
           fuente: "manual", empresa, sector: b.sector || null, ciudad: b.ciudad || null, web, dominio, nota: ev.nota, motivo: ev.motivo, senales: ev.senales,
           servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho, email, emails: a.emails, contacto_nombre: ev.contacto_nombre,
-          whatsapp: a.whatsapp, linkedin_url: a.linkedin, auditoria: { ...a, texto: a.texto.slice(0, 3000) },
+          whatsapp: a.whatsapp, linkedin_url: a.linkedin, auditoria: { ...a, texto: a.texto.slice(0, 3000), radar: ev.radar ? { ...ev.radar, url: a.empleo?.url || a.url, at: new Date().toISOString() } : null },
           etapa: bueno ? "cualificado" : "descartado", proxima_accion: bueno ? "Aprobar el primer email" : null,
         } });
         // añadida a mano: el borrador se guarda aunque la nota sea baja (lo decidís vosotros)

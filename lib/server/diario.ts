@@ -145,6 +145,7 @@ export async function revisionDiaria(env: Env, site: string, responder: (lead: L
   };
   const auto = await ajusteAuto(env);
   if (auto.pausa) sistema.push(`Envío automático PARADO: ${auto.motivo || "sin motivo"}. Escribe /seguir en el bot para reanudar`);
+  const senales = await db<{ empresa: string; resumen: string }[]>(env, `leads?etapa=in.(cualificado,pendiente)&auditoria->radar->>at=gte.${desde}&select=empresa,resumen:auditoria->radar->>resumen&limit=15`);
   const reuniones = await db<{ nombre_reunion: string; fecha_reunion: string }[]>(env, `reuniones?fecha_reunion=gte.${new Date().toISOString()}&order=fecha_reunion&limit=5&select=nombre_reunion,fecha_reunion`);
   const web = await db<{ nombre_cliente: string; mensaje_cliente: string; created_at: string }[]>(env, "contact_messages?estado=eq.sin%20responder&order=created_at.desc&limit=10&select=nombre_cliente,mensaje_cliente,created_at");
 
@@ -155,6 +156,7 @@ export async function revisionDiaria(env: Env, site: string, responder: (lead: L
     `CIFRAS: ${JSON.stringify(cifras)}. Tope de envío: ${autoDia(env)} al día, L-V. ${sistema.join(". ")}`,
     `EMPRESAS QUE HAN CONTESTADO (y etapa en la que están): ${[...contestaron].map(([e, t]) => `${e} (${t})`).join("; ") || "ninguna"}`,
     `FICHAS ABIERTAS EN EL CRM:\n${activas.map((l) => JSON.stringify({ id: l.id, empresa: l.empresa, etapa: l.etapa, email: l.email, proxima_accion: (l as any).proxima_accion, notas: corta((l.notas || "").slice(-1800), 1800) })).join("\n") || "ninguna"}`,
+    `SEÑALES NUEVAS DEL RADAR (empresas sin contactar a las que se escribirá primero): ${senales.map((l) => `${l.empresa}: ${l.resumen}`).join("; ") || "ninguna"}`,
     `CONVERSACIONES (del más antiguo al más nuevo):\n${conversaciones.map((t) => `<hilo id="${t.id}"${empresaDe(t.id) ? ` lead="${empresaDe(t.id)}" etapa="${hilos.get(t.id)!.etapa}"` : ""} ultimo="${t.nuestro ? "nuestro" : "de ellos"}">\n${t.ms.slice(-4).map((m: any) => `[${m.fecha.slice(0, 16)} ${m.mio ? `NOSOTROS → ${m.para}` : m.de}] ${m.asunto}\n${corta(m.texto, 900)}`).join("\n--\n")}\n</hilo>`).join("\n")}`,
     `OTROS CORREOS NUEVOS:\n${correos.filter((c) => !idsHilo.has(c.hilo) && !RUIDO.test(c.etiquetas[0] || "")).map((c) => `- ${c.fecha.slice(0, 16)} [${c.etiquetas[0] || "-"}] ${c.de} | ${c.asunto} | ${corta(c.texto.replace(/\s+/g, " "), 260)}`).join("\n") || "ninguno"}`,
     `REUNIONES PRÓXIMAS: ${reuniones.map((r) => `${r.fecha_reunion} ${r.nombre_reunion}`).join("; ") || "ninguna"}`,
@@ -171,6 +173,7 @@ Reglas:
 - Pendiente = algo que Guille tiene que hacer: contestar a una persona que espera respuesta, preparar algo prometido, un aviso serio de una herramienta (cuota superada, pago fallido). Un «no, gracias» no necesita respuesta. Si el último mensaje es nuestro, no hay nada que contestar: va en «esperando».
 - Los emails en frío que solo esperan respuesta NO van en «esperando»: solo conversaciones de verdad.
 - «respuestas» son empresas que han contestado, con conversaciones abiertas incluidas: no las describas como respuestas al correo en frío ni como negativas si no lo son.
+- Las señales del radar se resumen en UNA novedad como mucho (cuántas y las dos mejores).
 - Los códigos de acceso y la publicidad no se mencionan.
 - «leads»: una entrada por cada ficha abierta cuya próxima acción haya quedado vieja según el correo; usa su id exacto. No repitas en la nota lo que ya pone la ficha. Si la próxima acción sigue valiendo, no la incluyas.`,
       output_config: { effort: "medium", format: betaZodOutputFormat(Esquema) },

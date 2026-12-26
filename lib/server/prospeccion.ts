@@ -3,6 +3,7 @@
 // Aquí viven todas las claves: nunca llegan al navegador.
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import type { Radar } from "../radar";
 import { z } from "zod";
 import { Env as NlEnv, db } from "./nl";
 
@@ -112,6 +113,8 @@ export const dominioDe = (url?: string | null) => {
 export type Auditoria = {
   url: string; ok: boolean; titulo: string; texto: string; emails: string[]; telefonos: string[]; whatsapp: string | null;
   linkedin: string | null; instagram: string | null; tecnologia: string[]; reservas: string[]; chat: string[]; paginas: string[]; error?: string; resenasGoogle?: string[];
+  empleo?: { url: string; texto: string } | null;
+  pista?: Radar | null; radar?: Radar | null; radar_visto?: string; radar_reev?: string;   // ver lib/radar.ts
 };
 
 const TECH: [string, RegExp][] = [
@@ -143,7 +146,13 @@ const CHAT: [string, RegExp][] = [
 ];
 
 const EMAIL_RX = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
-const EMAIL_MALO = /(\.(png|jpe?g|gif|webp|svg)$|sentry|wixpress|example\.|domain\.|email\.com$|tuemail|youremail|@sentry|godaddy|cloudflare|@2x|u00)/i;
+const EMAIL_MALO = /(\.(png|jpe?g|gif|webp|svg)$|sentry|wixpress|example\.|domain\.|email\.com$|tuemail|youremail|@sentry|godaddy|cloudflare|@2x|u00|agpd\.es|aepd\.es|^(tu|you|your|name|nombre|email|correo)@|^(legal|lopd|rgpd|gdpr|dpo|dpd|privacidad|privacy|protecciondedatos|careers|jobs|empleo|rrhh|cv|webmaster|no-?reply|abuse)@)/i;
+/** Direcciones de atención al cliente: solo si no hay otra. */
+const EMAIL_ULTIMO = /^(soporte|support|help|ayuda|reclamaciones|marketing|comercialsur)@/i;
+const PAGINA_EMPLEO_URL = /trabaj[ao]|empleo|unete|career|\/jobs?\b|vacan|join-|work-with/i;
+const PAGINA_LEGAL_URL = /legal|privacidad|privacy|terminos|condiciones|terms|impress/i;
+/** Emails ocultos por Cloudflare (data-cfemail). */
+const cfEmail = (h: string) => { const k = parseInt(h.slice(0, 2), 16); return (h.slice(2).match(/../g) || []).map((x) => String.fromCharCode(parseInt(x, 16) ^ k)).join(""); };
 export const limpiaHtml = (h: string) => h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>|<svg[\s\S]*?<\/svg>/gi, " ")
   .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section)>/gi, "\n").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#?\w+;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
@@ -157,23 +166,41 @@ async function bajar(url: string, ms = 8000): Promise<{ html: string; url: strin
   } catch { return null; } finally { clearTimeout(t); }
 }
 
-/** Lee la portada y hasta 2 páginas útiles (contacto, reservas, precios). Máximo 3 peticiones. */
+/** Lee la portada y hasta 3 páginas útiles (contacto, empleo, reservas); si no aparece ningún email, también aviso legal y privacidad. Máximo 7 peticiones. */
 export async function auditarWeb(web: string): Promise<Auditoria> {
   const base: Auditoria = { url: web, ok: false, titulo: "", texto: "", emails: [], telefonos: [], whatsapp: null, linkedin: null, instagram: null, tecnologia: [], reservas: [], chat: [], paginas: [] };
   const home = await bajar(web);
   if (!home) return { ...base, error: "La web no responde o no es HTML" };
   const htmls = [home.html]; const paginas = [home.url];
-  const hrefs = Array.from(home.html.matchAll(/href=["']([^"'#]+)["']/gi)).map((m) => m[1]);
+  const hrefs = Array.from(home.html.matchAll(/href=(?:["']([^"'#]+)["']|([^\s"'>#]+))/gi)).map((m) => (m[1] || m[2]).replace(/&amp;/g, "&"));
   const host = dominioDe(home.url);
   const internas = Array.from(new Set(hrefs.map((h) => { try { return new URL(h, home.url).toString(); } catch { return ""; } })
     .filter((u) => u && dominioDe(u) === host)));
   const utiles = internas.filter((u) => /contact|contacto|reserv|book|cita|precio|tarifa|sobre|nosotros|about|equipo|empresa|quienes|servicios|trabaja|empleo|sedes|delegaciones/i.test(u));
-  const ordenadas = [...utiles.filter((u) => /contact/i.test(u)), ...utiles.filter((u) => /reserv|book|cita/i.test(u)), ...utiles].filter((u, i, a) => a.indexOf(u) === i);
+  const deEmpleo = internas.find((u) => PAGINA_EMPLEO_URL.test(u.replace(/\?.*$/, "")));
+  const ordenadas = [...utiles.filter((u) => /contact/i.test(u)).slice(0, 1), ...(deEmpleo ? [deEmpleo] : []), ...utiles.filter((u) => /reserv|book|cita/i.test(u)), ...utiles].filter((u, i, a) => a.indexOf(u) === i);
   for (const u of ordenadas.slice(0, 3)) { const p = await bajar(u, 6000); if (p) { htmls.push(p.html); paginas.push(p.url); } }
+  const buscarEmails = () => {
+    // muchas webs esconden el email letra a letra (&#105;&#110;…)
+    const t = htmls.join("\n").replace(/&#(x?)([0-9a-f]{2,4});/gi, (_, x, n) => String.fromCharCode(parseInt(n, x ? 16 : 10))).replace(/%40/g, "@");
+    const mailtos = Array.from(t.matchAll(/mailto:([^"'?\s>]+)/gi)).map((m) => { try { return decodeURIComponent(m[1]); } catch { return m[1]; } });
+    const ocultos = Array.from(t.matchAll(/data-cfemail="([0-9a-f]+)"/gi)).map((m) => cfEmail(m[1]));
+    const orden = (e: string) => (EMAIL_ULTIMO.test(e) ? 2 : 0) + (host && e.endsWith(`@${host}`) ? 0 : 1);
+    return Array.from(new Set([...mailtos, ...ocultos, ...(limpiaHtml(t).match(EMAIL_RX) || []),
+      ...(t.match(EMAIL_RX) || []).filter((e) => host && e.toLowerCase().endsWith(`@${host}`))].map((e) => e.toLowerCase().trim().replace(/[.,;:]+$/, ""))))
+      .filter((e) => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) && !EMAIL_MALO.test(e)).sort((x, y) => orden(x) - orden(y)).slice(0, 8);
+  };
+  let emails = buscarEmails();
+  if (!emails.length) {
+    // sin email a la vista: aviso legal, privacidad y las direcciones de contacto habituales aunque la portada no las enlace
+    const raiz = new URL(home.url).origin;
+    const probar = [...internas.filter((u) => /contact/i.test(u)).slice(1, 2), ...["/contacto", "/contact"].filter(() => !paginas.some((u) => /contact/i.test(u))).map((x) => raiz + x),
+      ...internas.filter((u) => PAGINA_LEGAL_URL.test(u)).slice(0, 2), `${raiz}/aviso-legal`].filter((u, i, l) => !paginas.includes(u) && l.indexOf(u) === i).slice(0, 3);
+    for (const u of probar) { if (emails.length) break; const p = await bajar(u, 6000); if (p) { htmls.push(p.html); paginas.push(p.url); emails = buscarEmails(); } }
+  }
+  const iEmpleo = paginas.findIndex((u, i) => i > 0 && PAGINA_EMPLEO_URL.test(u.replace(/\?.*$/, "")));
+  const empleo = iEmpleo > 0 ? { url: paginas[iEmpleo], texto: limpiaHtml(htmls[iEmpleo]).slice(0, 6000) } : null;
   const todo = htmls.join("\n");
-  const mailtos = Array.from(todo.matchAll(/mailto:([^"'?\s>]+)/gi)).map((m) => decodeURIComponent(m[1]));
-  const emails = Array.from(new Set([...mailtos, ...(limpiaHtml(todo).match(EMAIL_RX) || [])].map((e) => e.toLowerCase().trim().replace(/[.,;:]+$/, ""))))
-    .filter((e) => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) && !EMAIL_MALO.test(e)).slice(0, 8);
   const wa = todo.match(/(?:wa\.me\/|api\.whatsapp\.com\/send\?phone=)(\+?\d{8,15})/i);
   const tels = Array.from(new Set((limpiaHtml(todo).match(/(?:\+34[\s.]?)?[6789]\d{2}[\s.]?\d{2,3}[\s.]?\d{2,3}[\s.]?\d{0,3}/g) || []).map((t) => t.replace(/[\s.]/g, "")).filter((t) => t.length >= 9))).slice(0, 4);
   const li = todo.match(/https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/(?:company|in)\/[^"'\s<>?]+/i);
@@ -182,7 +209,7 @@ export async function auditarWeb(web: string): Promise<Auditoria> {
   const texto = htmls.map((h, i) => `--- ${paginas[i]} ---\n${limpiaHtml(h).slice(0, i === 0 ? 4500 : 2500)}`).join("\n\n");
   const hits = (list: [string, RegExp][]) => list.filter(([, rx]) => rx.test(todo)).map(([n]) => n);
   return { ...base, url: home.url, ok: true, titulo, texto, emails, telefonos: tels, whatsapp: wa ? wa[1] : null, linkedin: li ? li[0] : null,
-    instagram: ig ? ig[0] : null, tecnologia: hits(TECH), reservas: hits(RESERVAS), chat: hits(CHAT), paginas };
+    instagram: ig ? ig[0] : null, tecnologia: hits(TECH), reservas: hits(RESERVAS), chat: hits(CHAT), paginas, empleo };
 }
 
 // =====================================================================
@@ -296,6 +323,12 @@ export const EvaluacionSchema = z.object({
   asunto: z.string().nullable().describe("Solo si nota >= 70."),
   cuerpo: z.string().nullable().describe("Solo si nota >= 70: email completo con saludo, cuerpo, firma y línea de baja."),
   linkedin: z.string().nullable().describe("Solo si nota >= 70: nota de invitación de LinkedIn."),
+  radar: z.object({
+    tipo: z.enum(["empleo", "quejas", "crecimiento"]),
+    fuerza: z.number().int().min(1).max(3).describe("3 = clara y actual; 2 = probable; 1 = débil o sin fecha"),
+    resumen: z.string().describe("6-12 palabras para el equipo, p. ej. «Buscan guías y coordinador de tours»"),
+    prueba: z.string().describe("Cita literal corta de la web o de la reseña"),
+  }).nullable().describe("Señal de que el problema lo tienen AHORA; null si no hay ninguna."),
 });
 export type Evaluacion = z.infer<typeof EvaluacionSchema>;
 
@@ -312,8 +345,17 @@ async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, u
   return msg.parsed_output as z.infer<T>;
 }
 
+const RADAR = `SEÑALES DE MOMENTO (campo «radar»): ¿hay una prueba de que el problema de organización lo tienen AHORA?
+- empleo: dicen en su web que buscan guías, coordinadores, personal de reservas, operaciones u oficina. Una página genérica de «trabaja con nosotros» sin puesto ni frase de que buscan gente es fuerza 1.
+- quejas: reseñas de 1-3★ de los últimos 6 meses por fallos de ORGANIZACIÓN: guía que no aparece, cancelación a última hora, nadie contesta, reserva perdida o duplicada. No cuentan las quejas por precio, por el trato o por el contenido de la visita.
+- crecimiento: abren en otra ciudad o anuncian ampliación, con fecha o frase clara de que es de ahora.
+Elige la más fuerte. Sin prueba literal, null.
+Cómo se usa en el email (sin cambiar nada del resto de reglas):
+- empleo o crecimiento: el detalle del punto 2 es ese, dicho con naturalidad («hemos visto en vuestra web que buscáis guías»), y la pregunta va sobre lo que se complica al crecer (turnos, asignación y pagos de guías, reservas). Nunca digas ni insinúes que así no tendrían que contratar.
+- quejas: NUNCA menciones la queja, ni reseñas negativas, ni cancelaciones, ni plantones, ni insinúes que tienen un problema. Solo úsala para elegir el tema de la pregunta (cómo se asignan los guías, cómo se avisan los cambios, dónde entran las reservas). El detalle del punto 2 es otro, positivo o neutro.`;
+
 export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[]): Promise<Evaluacion> {
-  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${estilo(lead.sector)}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
+  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${estilo(lead.sector)}\n\n${esTurismo(lead.sector) ? RADAR : "Campo «radar»: null."}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
   const user = `EMPRESA: ${lead.empresa}
 Sector buscado: ${lead.sector} · Tipo en Google: ${lead.tipo || "?"} · Zona: ${lead.ciudad || "?"}
 Google: ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas
@@ -328,7 +370,7 @@ RESEÑAS RECIENTES DE GOOGLE:
 ${resenas.length ? resenas.map((r) => `- ${r}`).join("\n") : "(sin reseñas de texto)"}
 
 TEXTO DE SU WEB:
-${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}`;
+${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}${a.empleo ? `\n\nSU PÁGINA DE EMPLEO (${a.empleo.url}):\n${a.empleo.texto.slice(0, 3000)}` : ""}`;
   const ev = await parse(env, EvaluacionSchema, system, user, "medium");
   return ev.cuerpo ? { ...ev, cuerpo: conVideo(ev.cuerpo, lead.sector) } : ev;
 }
@@ -344,7 +386,7 @@ export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensa
   const system = esTurismo(lead.sector) ? `${SOBRE_ALDIA}\n\n${SEGUIMIENTO_TURISMO(n)}` : `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
     ? `Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: ${esTurismo(lead.sector) ? "una cifra del caso Fun & Tickets que no saliera en el primero" : "otra pieza concreta que montaríamos en su negocio (sin casos de otros sectores ni cifras)"}, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas. Personalizado a ESTA empresa: nada que sirva igual para otra.`
     : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja. En los seguimientos NO propongas llamada ni pongas el enlace de la auditoría: aporta una idea y pregunta si les encaja.`;
-  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}${lead.auditoria?.radar?.tipo === "quejas" ? "\nNUNCA menciones quejas, reseñas negativas ni cancelaciones, ni insinúes que tienen un problema." : ""}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
   return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
 }
 
@@ -464,6 +506,7 @@ export const REBOTES_FRENO = 2;          // rebotes en 3 días que paran el env�
 export const autoDia = (env: Env) => Number(env.LEADS_AUTO_DIA || 10);
 const FESTIVOS = /-(01-01|01-06|05-01|08-15|10-12|11-01|12-06|12-08|12-24|12-25|12-31)$/;
 const CASO_FT = /fun\s*(&|and|y)\s*tickets|43\.000|3\.500 horas|99,96/i;
+const NOMBRA_QUEJA = /queja|reclamaci|reseñas? (negativ|mala)|cancel(aron|ó|aci[oó]n)|plant[oó]n|no se present|no apareci|última hora/i;
 const LINEA_BAJA = /no (volvemos|volveremos) a escribir/i;
 
 /** Minutos que quedan de la jornada de envío (lunes a viernes no festivos, 9:30-18:30 de Madrid). 0 = fuera de horario. */
@@ -487,8 +530,11 @@ export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if ((lead.nota ?? 0) < notaAuto(lead.sector)) return `nota por debajo de ${notaAuto(lead.sector)}`;
   const dom = (lead.email || "").toLowerCase().split("@")[1];
   if (!dom) return "no tiene email";
-  if (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom))) return "el email no es del dominio de su web";
+  // Un gmail o similar vale si es el que publican ellos mismos en su web (26-12-2026)
+  const suyo = esTurismo(lead.sector) && GRATIS.test(dom) && (lead.emails || []).includes((lead.email || "").toLowerCase());
+  if (!suyo && (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom)))) return "el email no es del dominio de su web";
   if (!esTurismo(lead.sector) && CASO_FT.test(m.cuerpo)) return "nombra el caso Fun & Tickets a una empresa que no es de turismo";
+  if (lead.auditoria?.radar?.tipo === "quejas" && NOMBRA_QUEJA.test(m.cuerpo)) return "el email parece mencionar una queja de sus clientes";
   if (!LINEA_BAJA.test(m.cuerpo)) return "le falta la línea de baja";
   if (m.cuerpo.length > 2600 || /\[[^\]\n]{2,40}\]/.test(m.cuerpo)) return "el texto tiene huecos o es demasiado largo";
   return null;
@@ -666,7 +712,7 @@ export async function otraVersion(env: Env, msgId: string, indicacion?: string) 
   if (!lead) throw new Error("Lead no encontrado");
   const Schema = z.object({ asunto: z.string().nullable(), cuerpo: z.string() });
   const system = `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nReescribe este ${m.tipo === "primero" ? "primer email" : "mensaje"} con otro enfoque (otro detalle de apertura u otra forma de plantear el problema). ${m.tipo === "primero" ? "" : "Es una respuesta en un hilo: asunto null."}`;
-  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nSeñales y pruebas:\n${lead.senales.map((s) => `- ${s.senal}: ${s.prueba}`).join("\n")}\n\nVersión actual:\nAsunto: ${m.asunto}\n${m.cuerpo}\n\n${indicacion ? `INDICACIÓN DE GUILLE (manda sobre todo lo demás): ${indicacion}` : "Hazla distinta y, si puedes, más corta."}`;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nSeñales y pruebas:\n${lead.senales.map((s) => `- ${s.senal}: ${s.prueba}`).join("\n")}\n\n${lead.auditoria?.radar?.tipo === "quejas" ? "NUNCA menciones quejas, reseñas negativas ni cancelaciones de sus clientes.\n\n" : ""}Versión actual:\nAsunto: ${m.asunto}\n${m.cuerpo}\n\n${indicacion ? `INDICACIÓN DE GUILLE (manda sobre todo lo demás): ${indicacion}` : "Hazla distinta y, si puedes, más corta."}`;
   const r = await parse(env, Schema, system, user, "medium");
   await db(env, `lead_mensajes?id=eq.${m.id}`, { method: "PATCH", body: { estado: "descartado" } });
   return nuevoMensaje(env, { lead_id: lead.id, canal: m.canal, direccion: "saliente", tipo: m.tipo, asunto: m.tipo === "primero" ? r.asunto || m.asunto : null, cuerpo: m.tipo === "primero" ? conVideo(r.cuerpo, lead.sector) : r.cuerpo, estado: "borrador" });

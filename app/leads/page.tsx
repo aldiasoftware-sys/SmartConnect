@@ -5,6 +5,8 @@ import { Plus, X, Send, RefreshCw, Trash2, Search, Sparkles, Mail, Phone, Globe,
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/AuthContext";
 import Portal from "@/components/Portal";
+import LeadsEnVivo from "@/components/LeadsEnVivo";
+import { SENALES } from "@/lib/radar";
 
 // ALDIA LEADS (09-12-2026): lo que encuentra y escribe el motor (functions/api/leads/*). Aquí se ve el embudo, la ficha de
 // cada empresa con su nota y sus pruebas, y la conversación; lo mismo que se aprueba en Telegram se puede aprobar aquí.
@@ -20,7 +22,7 @@ type Mensaje = { id: string; created_at: string; lead_id: string; canal: string;
 type Busqueda = { id: string; sector: string; consulta: string; zona: string; prioridad: number; estado: string; encontrados: number; cualificados: number };
 
 const COLUMNAS = [
-  { id: "aprobar", label: "Para aprobar", etapas: ["pendiente", "cualificado"], color: "#00C46A" },
+  { id: "aprobar", label: "Listos para salir", etapas: ["pendiente", "cualificado"], color: "#00C46A" },
   { id: "contactado", label: "Contactados", etapas: ["contactado"], color: "#6B7280" },
   { id: "respondio", label: "Han respondido", etapas: ["respondio"], color: "#F59E0B" },
   { id: "reunion", label: "Reunión", etapas: ["reunion"], color: "#3B82F6" },
@@ -39,7 +41,7 @@ export default function LeadsPage() {
   const [busquedas, setBusquedas] = useState<Busqueda[]>([]);
   const [sinTablas, setSinTablas] = useState(false);
   const [abierto, setAbierto] = useState<string | null>(null);
-  const [vista, setVista] = useState<"embudo" | "revisar" | "busquedas">("embudo");
+  const [vista, setVista] = useState<"vivo" | "embudo" | "revisar" | "busquedas">("vivo");
   const [anadir, setAnadir] = useState(false);
 
   async function load() {
@@ -73,7 +75,7 @@ export default function LeadsPage() {
         <div>
           <div className="eyebrow">Comercial · buscar y cerrar</div>
           <h2 className="page-title">Leads</h2>
-          <p className="page-subtitle">Cada noche buscamos empresas en Google Maps, leemos su web y sus reseñas y les damos una nota de 0 a 100. Solo las de 70 o más reciben un email, y siempre con vuestro visto bueno (aquí o en Telegram, @aldialeads_bot).</p>
+          <p className="page-subtitle">Cada noche buscamos empresas en Google Maps, leemos su web y sus reseñas y les damos una nota de 0 a 100. Las de 70 o más reciben un email que sale solo; el radar pone primero a las que muestran ahora el problema que resolvemos.</p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn-secondary" onClick={load}><RefreshCw style={{ width: 16, height: 16 }} /> Actualizar</button>
@@ -83,16 +85,18 @@ export default function LeadsPage() {
 
       <div className="grid-4" style={{ marginBottom: "1.25rem" }}>
         <div className="card kpi"><div className="kpi-label">Analizadas <Search /></div><div className="kpi-value">{analizadas}</div><div className="kpi-sub">{n(["cualificado", "pendiente", "contactado", "respondio", "reunion", "propuesta", "ganado", "perdido", "baja"])} con nota ≥ 70</div></div>
-        <div className="card kpi"><div className="kpi-label">Contactadas <Mail /></div><div className="kpi-value">{contactados}</div><div className="kpi-sub">{n(["pendiente", "cualificado"])} esperando vuestro visto bueno</div></div>
+        <div className="card kpi"><div className="kpi-label">Contactadas <Mail /></div><div className="kpi-value">{contactados}</div><div className="kpi-sub">{n(["pendiente", "cualificado"])} preparadas para salir</div></div>
         <div className="card kpi"><div className="kpi-label">Respuestas <Flame /></div><div className="kpi-value">{contactados ? `${Math.round((respondieron / contactados) * 100)}%` : "—"}</div><div className="kpi-sub">{respondieron} han contestado</div></div>
         <div className="card kpi"><div className="kpi-label">En juego <Trophy /></div><div className="kpi-value">{euros(enJuego) || "—"}</div><div className="kpi-sub">{n(["reunion"])} reuniones · {n(["ganado"])} ganados</div></div>
       </div>
 
-      <div style={{ display: "flex", gap: 6, marginBottom: "1rem" }}>
-        {([["embudo", "Embudo"], ["revisar", `Descartadas (${n(["descartado", "perdido", "baja"])})`], ["busquedas", `Búsquedas (${busquedas.filter((b) => b.estado !== "hecho").length} pendientes)`]] as const).map(([id, label]) => (
+      <div style={{ display: "flex", gap: 6, marginBottom: "1rem", flexWrap: "wrap" }}>
+        {([["vivo", "En vivo"], ["embudo", "Embudo"], ["revisar", `Descartadas (${n(["descartado", "perdido", "baja"])})`], ["busquedas", `Búsquedas (${busquedas.filter((b) => b.estado !== "hecho").length} pendientes)`]] as const).map(([id, label]) => (
           <button key={id} className={vista === id ? "btn-primary" : "btn-secondary"} style={{ height: 34 }} onClick={() => setVista(id)}>{label}</button>
         ))}
       </div>
+
+      {vista === "vivo" && <LeadsEnVivo token={session?.access_token || ""} abrir={setAbierto} />}
 
       {vista === "embudo" && (
         <div className="pipe">
@@ -199,6 +203,13 @@ function Ficha({ id, token, cerrar, recargar }: { id: string; token: string; cer
               {l.rating && <span className="chip">{l.rating}★ · {l.resenas} reseñas</span>}
               {l.valor_estimado ? <span className="chip">≈ {euros(l.valor_estimado)}</span> : null}
             </div>
+
+            {l.auditoria?.radar && (
+              <div className="field"><div className="field-top"><span>Señal del radar: {SENALES[l.auditoria.radar.tipo as keyof typeof SENALES]}</span></div>
+                <b className="text-sm">{l.auditoria.radar.resumen}</b><div className="text-xs text-secondary" style={{ fontStyle: "italic" }}>«{l.auditoria.radar.prueba}»</div>
+                {l.auditoria.radar.tipo === "quejas" && <div className="text-xs text-muted" style={{ marginTop: 4 }}>Solo para vosotros: en el email no se menciona.</div>}
+              </div>
+            )}
 
             {!!l.senales?.length && (
               <div className="field"><div className="field-top"><span>Por qué nos interesa</span></div>

@@ -1,6 +1,8 @@
 // POST /api/leads/cron?tarea=buscar|repartir|respuestas|seguimientos · lo llama n8n con la cabecera x-leads-secret.
 //   buscar        coge la siguiente búsqueda pendiente, trae 20 empresas de Google Maps y evalúa hasta LOTE nuevas
 //                 (auditoría de su web + Claude). Las de nota ≥ 70 quedan «cualificado» con su borrador.
+//   radar         de noche: relee webs de empresas sin contactar, busca señales de que el problema es de ahora (lib/radar.ts) y
+//                 recupera las buenas que se descartaron sin email. Sin IA: la confirma Claude al evaluar.
 //   repartir      08:30: a Telegram SOLO los que no pueden salir solos (motivoNoAuto), por si quieres aprobarlos; el resto no pide nada.
 //   respuestas    lee Gmail: cada respuesta de un lead se clasifica, se prepara la contestación y va a Telegram.
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
@@ -14,11 +16,13 @@ import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
-  SECTORES_ACTIVOS, AUTO_DESDE, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, autoDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
+  SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, autoDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
+import { SENALES, buscarPista } from "../../../lib/radar";
+import { colaDeEnvio } from "../../../lib/server/enVivo";
 import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
@@ -30,8 +34,32 @@ export async function onRequestPost(ctx: Ctx) {
   const { env, request } = ctx;
   if (!env.LEADS_SECRET || request.headers.get("x-leads-secret") !== env.LEADS_SECRET) return json({ ok: false, error: "No autorizado" }, 401);
   const tarea = new URL(request.url).searchParams.get("tarea") || "";
+  const r = await ejecutar(ctx, tarea);
+  await latido(ctx, tarea, r.clone()).catch(() => null);
+  return r;
+}
+
+/** Deja en app_settings lo último que ha hecho cada tarea: es lo que se ve en Leads › En vivo. */
+async function latido({ env }: Ctx, tarea: string, r: Response) {
+  if (r.status === 400) return;
+  const j: any = await r.json();
+  const texto = !j.ok ? `Error: ${String(j.error).slice(0, 160)}`
+    : j.parado ? "Parado: Claude no responde"
+    : tarea === "enviar" ? (j.enviado ? `Enviado a ${j.enviado} (${j.hoy} de ${autoDia(env)} hoy)` : `Sin envío: ${j.motivo}`)
+    : tarea === "buscar" ? (j.evaluados?.length ? `Evaluadas: ${j.evaluados.map((e: any) => `${String(e.empresa).slice(0, 40)} (${e.nota})`).join(", ")}` : j.hecho || `${j.busqueda}: ${j.nuevos} nuevas`)
+    : tarea === "radar" ? `${j.leidas} webs leídas · ${j.pistas?.length || 0} con señal · ${j.recuperadas?.length || 0} recuperadas`
+    : tarea === "respuestas" ? (j.nuevas ? `${j.nuevas} respuestas nuevas` : "Correo revisado, sin respuestas nuevas")
+    : tarea === "seguimientos" ? `${j.preparados} seguimientos preparados`
+    : tarea === "bandeja" ? "Bandeja ordenada" : "Hecho";
+  const at = new Date().toISOString();
+  await db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: `leads_latido_${tarea}`, value: { at, ok: !!j.ok && !j.parado, texto }, updated_at: at } });
+}
+
+async function ejecutar(ctx: Ctx, tarea: string) {
+  const { env } = ctx;
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
+    if (tarea === "radar") return json({ ok: true, ...(await radar(ctx)) });
     if (tarea === "repartir") return json({ ok: true, ...(await repartir(ctx)) });
     if (tarea === "enviar") return json({ ok: true, ...(await enviarSolos(ctx)) });
     // Reservas de Calendly: de día y de noche, y sin que un fallo aquí pare lo demás
@@ -59,7 +87,12 @@ export async function onRequestPost(ctx: Ctx) {
 async function buscar(ctx: Ctx) {
   const { env } = ctx;
   // 1) primero, terminar de evaluar las empresas que quedaron en «encontrado» en pasadas anteriores
-  let pendientes = await db<Lead[]>(env, `leads?etapa=eq.encontrado&nota=is.null&fuente=eq.google_maps&order=created_at.asc&limit=${LOTE}&select=*`);
+  const POR_EVALUAR = "leads?etapa=eq.encontrado&nota=is.null&fuente=eq.google_maps";
+  let pendientes = await db<Lead[]>(env, `${POR_EVALUAR}&auditoria->pista->>fuerza=gte.2&order=auditoria->pista->>fuerza.desc,created_at.asc&limit=${LOTE}&select=*`);   // con señal, antes
+  if (pendientes.length < LOTE) {
+    const ya = pendientes.map((l) => l.id);
+    pendientes.push(...await db<Lead[]>(env, `${POR_EVALUAR}${ya.length ? `&id=not.in.(${ya.join(",")})` : ""}&order=created_at.asc&limit=${LOTE - ya.length}&select=*`));
+  }
   let busqueda: Busqueda | null = null;
   let nuevos = 0, descartados = 0;
   if (!pendientes.length) {
@@ -90,7 +123,7 @@ async function buscar(ctx: Ctx) {
     await db(env, `lead_busquedas?id=eq.${busqueda.id}`, { method: "PATCH", body: {
       estado: next ? "en_curso" : "hecho", page_token: next, encontrados: busqueda.encontrados + nuevos, ...(next ? {} : { hecho_at: new Date().toISOString() }),
     } });
-    pendientes = await db<Lead[]>(env, `leads?etapa=eq.encontrado&nota=is.null&fuente=eq.google_maps&order=created_at.asc&limit=${LOTE}&select=*`);
+    pendientes = await db<Lead[]>(env, `${POR_EVALUAR}&order=created_at.asc&limit=${LOTE}&select=*`);
   }
 
   // 3) evaluar el lote
@@ -99,6 +132,7 @@ async function buscar(ctx: Ctx) {
     const resenas: string[] = (lead.auditoria as any)?.resenasGoogle || [];
     try {
       const a = await auditarWeb(lead.web!);
+      if (!a.emails.length) a.emails = lead.emails || [];   // los que encontró el radar, si la web falla justo ahora
       const ev = await evaluar(env, lead, a, resenas);
       const email = ev.email_elegido && a.emails.includes(ev.email_elegido.toLowerCase()) ? ev.email_elegido.toLowerCase() : a.emails[0] || null;
       const repetido = ev.nota >= NOTA_MINIMA && email ? await yaContactado(env, { id: lead.id, email, dominio: lead.dominio }) : null;
@@ -106,7 +140,11 @@ async function buscar(ctx: Ctx) {
       await patchLead(env, lead.id, {
         nota: ev.nota, motivo: repetido ? `Repetida: ${repetido}` : ev.motivo, senales: ev.senales, servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho,
         email, emails: a.emails, contacto_nombre: ev.contacto_nombre, whatsapp: a.whatsapp, linkedin_url: a.linkedin,
-        auditoria: { ...a, texto: a.texto.slice(0, 3000), resenasGoogle: resenas },
+        auditoria: {
+          ...a, texto: a.texto.slice(0, 3000), empleo: a.empleo ? { ...a.empleo, texto: a.empleo.texto.slice(0, 1200) } : null, resenasGoogle: resenas,
+          pista: lead.auditoria?.pista || null, radar_visto: new Date().toISOString(), radar_reev: lead.auditoria?.radar_reev,
+          radar: ev.radar ? { ...ev.radar, url: ev.radar.tipo === "quejas" ? null : a.empleo?.url || a.url, at: new Date().toISOString() } : null,
+        },
         etapa: bueno ? "cualificado" : "descartado",
         proxima_accion: bueno ? "El primer email sale solo" : ev.nota >= NOTA_MINIMA ? "Buen encaje pero sin email: buscar contacto (LinkedIn/teléfono)" : null,
       });
@@ -126,6 +164,40 @@ async function buscar(ctx: Ctx) {
     }
   }
   return { busqueda: busqueda ? `${busqueda.consulta} · ${busqueda.zona}` : "(lote pendiente)", nuevos, descartados, evaluados: hechos };
+}
+
+// ---------------------------------------------------------------------
+const LOTE_RADAR = 4;           // webs por pasada (hasta 7 peticiones cada una; Cloudflare corta en 50)
+const RELEER_DIAS = 14;
+async function radar(ctx: Ctx) {
+  const { env } = ctx;
+  const base = "leads?sector=eq.turismo&fuente=eq.google_maps&web=not.is.null&ultimo_envio=is.null&or=(etapa.in.(encontrado,cualificado),and(etapa.eq.descartado,nota.gte.55))";
+  let lote = await db<Lead[]>(env, `${base}&auditoria->>radar_visto=is.null&order=nota.desc.nullslast,created_at.asc&limit=${LOTE_RADAR}&select=*`);
+  if (!lote.length) lote = await db<Lead[]>(env, `${base}&auditoria->>radar_visto=lt.${new Date(Date.now() - RELEER_DIAS * 864e5).toISOString()}&order=auditoria->>radar_visto.asc&limit=${LOTE_RADAR}&select=*`);
+  const pistas: string[] = [], recuperadas: string[] = [];
+  await Promise.all(lote.map(async (l) => {
+    const previa = (l.auditoria || {}) as NonNullable<Lead["auditoria"]>;
+    const a = await auditarWeb(l.web!).catch(() => null);
+    const pista = buscarPista({ empleo: a?.empleo, portada: a?.texto?.slice(0, 4500), resenas: previa.resenasGoogle });
+    const emails = a?.emails?.length ? a.emails : l.emails || [];
+    if (pista && pista.fuerza >= 2) pistas.push(`${l.empresa}: ${pista.resumen}`);
+    // Vuelve a evaluarse UNA vez: buena nota y sin email que ahora sí aparece, o señal clara que la evaluación anterior no conocía
+    const repetida = /^(Repetida|Correo devuelto|El dominio)/.test(l.motivo || "");
+    const nota = l.nota ?? 0;
+    const conEmail = l.etapa === "descartado" && nota >= NOTA_MINIMA && !l.email && emails.length > 0;
+    const conSenal = (l.etapa === "cualificado" || (l.etapa === "descartado" && nota < NOTA_MINIMA)) && !previa.radar && (pista?.fuerza ?? 0) >= 2;
+    const otra = !previa.radar_reev && !repetida && (conEmail || conSenal);
+    const at = new Date().toISOString();
+    if (otra) {
+      await db(env, `lead_mensajes?lead_id=eq.${l.id}&estado=eq.borrador`, { method: "PATCH", body: { estado: "descartado", error: "Se reescribe con la señal del radar" } });
+      recuperadas.push(l.empresa);
+    }
+    await patchLead(env, l.id, {
+      auditoria: { ...previa, ...(a?.empleo ? { empleo: { ...a.empleo, texto: a.empleo.texto.slice(0, 1200) } } : {}), pista: pista || null, radar_visto: at, ...(otra ? { radar_reev: at } : {}) },
+      ...(otra ? { etapa: "encontrado", nota: null, emails, proxima_accion: "Volver a evaluar (radar)" } : {}),
+    });
+  }));
+  return { leidas: lote.length, pistas, recuperadas };
 }
 
 // ---------------------------------------------------------------------
@@ -238,10 +310,10 @@ async function enviarSolos(ctx: Ctx) {
     if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 He parado el envío automático: ${devueltos} correos devueltos en 3 días, y eso pone en riesgo la cuenta de Gmail. Mira los rebotes en la bandeja y escribe /seguir cuando quieras reanudar. Tus aprobaciones a mano siguen funcionando.` });
     return { enviado: null, motivo: "freno por rebotes" };
   }
-  const cola = await db<(Mensaje & { leads: Lead })[]>(env, `lead_mensajes?estado=eq.borrador&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&created_at=gte.${AUTO_DESDE}&leads.etapa=in.(cualificado,pendiente,contactado)&order=created_at.asc&limit=100&select=*,leads!inner(*)`);
+  const { cola } = await colaDeEnvio(env);
   let intentos = 0;
-  for (const { leads: lead, ...m } of cola) {
-    if ((m.tipo === "primero") !== (lead.etapa !== "contactado") || motivoNoAuto(lead, m)) continue;
+  for (const { leads: lead, radar: senal, pega, ...m } of cola) {
+    if (pega) continue;
     if (++intentos > 4) break;                        // límite de subpeticiones de Cloudflare: el resto, en otra pasada
     const marcar = (text: string) => chat && m.telegram_msg_id ? tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: m.telegram_msg_id, reply_markup: { inline_keyboard: [[{ text, callback_data: "nada" }]] } }).catch(() => null) : null;
     const mx = await recibeCorreo(lead.email!.split("@")[1]);
@@ -255,7 +327,7 @@ async function enviarSolos(ctx: Ctx) {
     try {
       await aprobarYEnviar(env, m.id, "auto");
       await marcar(`✅ Enviado solo a ${lead.email}`);
-      if (chat && !m.telegram_msg_id) await tg(env, "sendMessage", { chat_id: chat, disable_notification: true, link_preview_options: { is_disabled: true }, text: `✅ ${m.tipo === "primero" ? "Email" : "Seguimiento"} enviado a ${lead.empresa} (${lead.email}) · ${hoy.length + 1} de ${autoDia(env)} hoy\n${site(ctx)}/leads?id=${lead.id}` }).catch(() => null);
+      if (chat && !m.telegram_msg_id) await tg(env, "sendMessage", { chat_id: chat, disable_notification: true, link_preview_options: { is_disabled: true }, text: `✅ ${m.tipo === "primero" ? "Email" : "Seguimiento"} enviado a ${lead.empresa} (${lead.email}) · ${hoy.length + 1} de ${autoDia(env)} hoy${senal ? `\n📡 ${SENALES[senal.tipo]}: ${senal.resumen}` : ""}\n${site(ctx)}/leads?id=${lead.id}` }).catch(() => null);
       return { enviado: lead.empresa, hoy: hoy.length + 1 };
     } catch (e: any) {
       const motivo = String(e?.message || e).slice(0, 200);

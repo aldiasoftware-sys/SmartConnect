@@ -3,7 +3,7 @@ const TAREA = {
   "30 7 * * *": ["repartir", "diario"],
   "*/10 6-21 * * *": ["respuestas", "enviar"],   // el plan gratis solo da 5 relojes: el envío automático va con este
   "0 8,15 * * 1-5": "seguimientos",
-  "5,35 22,23,0-5 * * *": "bandeja",
+  "5,35 22,23,0-5 * * *": ["bandeja", "radar"],
 };
 export default {
   async scheduled(event, env, ctx) {
