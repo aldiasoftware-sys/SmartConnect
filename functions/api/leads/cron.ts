@@ -47,7 +47,7 @@ async function latido({ env }: Ctx, tarea: string, r: Response) {
     : j.parado ? "Parado: Claude no responde"
     : tarea === "enviar" ? (j.enviado ? `Enviado a ${j.enviado} (${j.hoy} de ${autoDia(env)} hoy)` : `Sin envío: ${j.motivo}`)
     : tarea === "buscar" ? (j.evaluados?.length ? `Evaluadas: ${j.evaluados.map((e: any) => `${String(e.empresa).slice(0, 40)} (${e.nota})`).join(", ")}` : j.hecho || `${j.busqueda}: ${j.nuevos} nuevas`)
-    : tarea === "radar" ? `${j.leidas} webs leídas · ${j.pistas?.length || 0} con señal · ${j.recuperadas?.length || 0} recuperadas`
+    : tarea === "radar" ? !j.leidas ? "Todas las webs al día (se releen cada 14 días)" : `${j.leidas} webs leídas · ${j.pistas?.length || 0} con señal · ${j.recuperadas?.length || 0} recuperadas`
     : tarea === "respuestas" ? (j.nuevas ? `${j.nuevas} respuestas nuevas` : "Correo revisado, sin respuestas nuevas")
     : tarea === "seguimientos" ? `${j.preparados} seguimientos preparados`
     : tarea === "bandeja" ? "Bandeja ordenada" : "Hecho";
