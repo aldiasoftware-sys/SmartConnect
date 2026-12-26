@@ -26,9 +26,10 @@ export type Aprendizaje = {
 };
 
 const ENFOQUES: Enfoque[] = [
-  { id: "caso", nombre: "El caso Fun & Tickets", activo: true, creado: "2026-12-17", instruccion: "El de la estructura de arriba, tal cual." },
-  { id: "breve", nombre: "Muy corto", activo: true, creado: "2026-12-26", instruccion: "Versión muy corta: 50-70 palabras de cuerpo. Funde los puntos 2 y 3 en dos frases, ve directo a la pregunta y reduce el ofrecimiento a media frase. Que se lea en 10 segundos." },
-  { id: "idea", nombre: "Una idea para ellos", activo: true, creado: "2026-12-26", instruccion: "En vez de contar el caso entero, da UNA idea concreta y útil para SU operativa, sacada de lo que se ve en su web o canales (p. ej. cómo asignar guías por idioma, cómo juntar las reservas de dos plataformas), dicha como sugerencia y mencionando en media frase que así lo hicimos en Fun & Tickets. Después, la pregunta. 80-110 palabras." },
+  { id: "caso", nombre: "El caso Fun & Tickets", activo: false, creado: "2026-12-17", retirado: "2026-12-26", motivo: "demasiado parecido para todos", instruccion: "Contar el caso de Fun & Tickets y preguntar cómo lo hacen." },
+  { id: "escena", nombre: "Una escena de su día", activo: true, creado: "2026-12-26", instruccion: "El valor se enseña como una escena corta de SU operativa: una reserva o un cambio concreto (tal tour, tal hora, tal canal) y lo que ocurriría solo, paso a paso, hasta que el guía o la oficina lo ven." },
+  { id: "breve", nombre: "Muy corto", activo: true, creado: "2026-12-26", instruccion: "Más corto de lo normal: 70-90 palabras en total, sin perder naturalidad. Una observación, la idea en una o dos frases, media frase de Fun & Tickets y la pregunta. Que se lea en 10 segundos." },
+  { id: "idea", nombre: "Una idea para ellos", activo: true, creado: "2026-12-26", instruccion: "Regálales UNA idea concreta y útil que podrían aplicar aunque no nos contesten nunca, pensada para un tour, canal o condición suya, y explica en una frase por qué les vendría bien a ellos en particular." },
 ];
 export const APRENDIZAJE_INICIAL: Aprendizaje = { ritmo: { tope: TOPE_INICIAL, desde: "2026-12-26", motivo: "punto de partida" }, enfoques: ENFOQUES, resultados: {}, prob: {}, lecciones: [], total: { enviados: 0, positivas: 0 }, diario: [] };
 
@@ -38,12 +39,13 @@ export async function leerAprendizaje(env: Env): Promise<Aprendizaje> {
 }
 const guardar = (env: Env, value: Aprendizaje) => db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: CLAVE, value, updated_at: new Date().toISOString() } });
 
+/** Lo aprendido de las respuestas, para quien puntúa y para quien escribe. */
+export const leccionesDe = (a: Aprendizaje) => a.lecciones.length ? `LO QUE HEMOS APRENDIDO de las respuestas reales (tenlo en cuenta sin saltarte ninguna regla):\n${a.lecciones.map((l) => `- ${l.texto}`).join("\n")}` : "";
 /** Lo que se añade al redactar un primer email: el enfoque que toca probar y lo aprendido hasta hoy. */
 export function guiaDe(a: Aprendizaje): { id: string; texto: string } | null {
   const e = elegirEnfoque(a.enfoques, a.resultados);
   if (!e) return null;
-  const lecc = a.lecciones.length ? `\n\nLO QUE HEMOS APRENDIDO de las respuestas reales (tenlo en cuenta sin saltarte ninguna regla):\n${a.lecciones.map((l) => `- ${l.texto}`).join("\n")}` : "";
-  return { id: e.id, texto: `ENFOQUE DE ESTE EMAIL («${e.nombre}»): ${e.instruccion}\nCambia la forma, nunca las reglas: tono, prohibiciones, cifras reales, vídeo, firma y línea de baja se mantienen siempre.${lecc}` };
+  return { id: e.id, texto: `ENFOQUE DE ESTE EMAIL («${e.nombre}»): ${e.instruccion}\nCambia la forma, nunca las reglas: tono, prohibiciones, cifras reales, vídeo, firma y línea de baja se mantienen siempre.\n\n${leccionesDe(a)}` };
 }
 
 type Fila = { id: string; empresa: string; ciudad: string | null; tipo: string | null; etapa: string; resenas: number | null; ultimo_envio: string; enfoque: string | null; senal: string | null };
@@ -81,7 +83,7 @@ export async function aprender(env: Env, forzar = false) {
   const hace7 = new Date(Date.now() - 7 * 864e5).toISOString();
   const [enviados7, listos, devueltos7] = await Promise.all([
     db<{ id: string }[]>(env, `lead_mensajes?estado=eq.enviado&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&enviado_at=gte.${hace7}&select=id&limit=500`),
-    db<{ id: string }[]>(env, "lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=eq.primero&select=id,leads!inner(etapa)&leads.etapa=in.(cualificado,pendiente)&limit=500"),
+    db<{ id: string }[]>(env, "leads?sector=eq.turismo&etapa=in.(cualificado,pendiente)&ultimo_envio=is.null&select=id&limit=500"),
     rebotes(env, 7),
   ]);
   const bajas7 = msgs.filter((m) => m.direccion === "entrante" && m.clasificacion === "baja" && m.created_at >= hace7).length;
@@ -94,7 +96,7 @@ export async function aprender(env: Env, forzar = false) {
     // 3. Enfoques: fuera el que pierde, dentro uno nuevo
     const fuera = paraRetirar(a.enfoques, a.resultados);
     if (fuera) {
-      const nuevo = await parse(env, EnfoqueSchema, `Diseñas enfoques para un primer email en frío de ALDIA a operadores de tours de España. Objetivo único: que contesten. El email siempre es sobrio, sin vender, con el caso real de Fun & Tickets (cifras permitidas: más de 43.000 reservas al año, liquidación de guías al céntimo, unas 3.500 horas al año menos de oficina), UNA pregunta fácil, enlace al vídeo, firma y línea de baja. No puedes cambiar esas reglas ni inventar datos, clientes, urgencia ni ofertas. Solo cambias la forma: extensión, orden, tipo de detalle, tipo de pregunta.`,
+      const nuevo = await parse(env, EnfoqueSchema, `Diseñas enfoques para un primer email en frío de ALDIA a operadores de tours de España. Objetivo único: que contesten. El email siempre parte de un hecho operativo de ELLOS, enseña el valor en su propio terreno, menciona Fun & Tickets en una sola frase y lleva UNA pregunta fácil, enlace al vídeo, firma y línea de baja. No puedes cambiar esas reglas ni inventar datos, clientes, urgencia ni ofertas. Solo cambias la forma: extensión, orden, tipo de detalle, tipo de pregunta.`,
         `Resultados hasta hoy:\n${a.enfoques.map((e) => `- ${e.nombre}${e.activo ? "" : " (retirado)"}: ${a.resultados[e.id]?.positivas || 0} conversaciones de ${a.resultados[e.id]?.enviados || 0} emails. ${e.instruccion}`).join("\n")}\n\nSe retira «${fuera.nombre}». Propón un enfoque nuevo, claramente distinto de todos, apoyado en lo que mejor funciona.`, "medium");
       const r = a.resultados[fuera.id];
       a.enfoques = [...a.enfoques.map((e) => e.id === fuera.id ? { ...e, activo: false, retirado: hoy, motivo: `${r.positivas} de ${r.enviados}` } : e), { id: `e${hoy.replace(/-/g, "")}`, nombre: nuevo.nombre.slice(0, 40), instruccion: nuevo.instruccion.slice(0, 700), activo: true, creado: hoy }];

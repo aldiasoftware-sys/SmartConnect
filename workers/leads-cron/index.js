@@ -1,5 +1,5 @@
 const TAREA = {
-  "*/20 * * * *": ["buscar", "seguimientos"],
+  "*/20 * * * *": ["buscar", "seguimientos", "redactar"],
   "30 7 * * *": ["repartir", "diario"],
   "*/10 6-21 * * *": ["respuestas", "enviar"],   // el plan gratis solo da 5 relojes: el envío automático va con este
   "0 8,15 * * *": "aprender",

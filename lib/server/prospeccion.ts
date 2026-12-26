@@ -4,6 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { Radar } from "../radar";
+import type { Calidad, Ficha } from "./redactor";
 import { z } from "zod";
 import { Env as NlEnv, db } from "./nl";
 
@@ -116,6 +117,7 @@ export type Auditoria = {
   linkedin: string | null; instagram: string | null; tecnologia: string[]; reservas: string[]; chat: string[]; paginas: string[]; error?: string; resenasGoogle?: string[];
   empleo?: { url: string; texto: string } | null;
   pista?: Radar | null; radar?: Radar | null; radar_visto?: string; radar_reev?: string;   // ver lib/radar.ts
+  ficha?: Ficha | null; calidad?: Calidad | null; intentos_email?: number;   // lib/server/redactor.ts
   enfoque?: string;      // qué forma de email se ha probado con ellos (lib/server/aprender.ts)
 };
 
@@ -168,7 +170,7 @@ export const limpiaHtml = (h: string) => h.replace(/<script[\s\S]*?<\/script>|<s
   .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section)>/gi, "\n").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#?\w+;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
 
-async function bajar(url: string, ms = 8000): Promise<{ html: string; url: string } | null> {
+export async function bajar(url: string, ms = 8000): Promise<{ html: string; url: string } | null> {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html", "accept-language": "es-ES,es" }, redirect: "follow", signal: ctl.signal });
@@ -231,7 +233,7 @@ export async function auditarWeb(web: string): Promise<Auditoria> {
 // =====================================================================
 export const anthropic = (env: Env) => new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1 });
 
-const SOBRE_ALDIA = `ALDIA Project (aldiaproject.es) es un estudio español de automatización e IA para pymes. Equipo pequeño: Guille y Millán.
+export const SOBRE_ALDIA = `ALDIA Project (aldiaproject.es) es un estudio español de automatización e IA para pymes. Equipo pequeño: Guille y Millán.
 Qué hacemos:
 - Automatización de procesos internos con IA: pedidos que entran solos en el ERP, facturas y albaranes leídos y contabilizados, cobros conciliados, partes de trabajo y firmas en el móvil, planificación de rutas, técnicos o turnos, presupuestos en minutos, informes que se hacen solos; conectamos las herramientas que ya usan (ERP, CRM, Excel, email, plataformas) sin cambiarlas (n8n, Supabase, Claude).
 - Paneles de dirección: todos los datos de la empresa en un sitio, en tiempo real, con alertas y un asistente que responde preguntas sobre sus datos.
@@ -348,7 +350,7 @@ export type Evaluacion = z.infer<typeof EvaluacionSchema>;
 
 export async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, user: string, effort: "low" | "medium" | "high" = "medium"): Promise<z.infer<T>> {
   const msg = await anthropic(env).beta.messages.parse({
-    model: MODEL, max_tokens: 8000,
+    model: MODEL, max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
     output_config: { effort, format: betaZodOutputFormat(schema) },
@@ -363,13 +365,10 @@ const RADAR = `SEÑALES DE MOMENTO (campo «radar»): ¿hay una prueba de que el
 - empleo: dicen en su web que buscan guías, coordinadores, personal de reservas, operaciones u oficina. Una página genérica de «trabaja con nosotros» sin puesto ni frase de que buscan gente es fuerza 1.
 - quejas: reseñas de 1-3★ de los últimos 6 meses por fallos de ORGANIZACIÓN: guía que no aparece, cancelación a última hora, nadie contesta, reserva perdida o duplicada. No cuentan las quejas por precio, por el trato o por el contenido de la visita.
 - crecimiento: abren en otra ciudad o anuncian ampliación, con fecha o frase clara de que es de ahora.
-Elige la más fuerte. Sin prueba literal, null.
-Cómo se usa en el email (sin cambiar nada del resto de reglas):
-- empleo o crecimiento: el detalle del punto 2 es ese, dicho con naturalidad («hemos visto en vuestra web que buscáis guías»), y la pregunta va sobre lo que se complica al crecer (turnos, asignación y pagos de guías, reservas). Nunca digas ni insinúes que así no tendrían que contratar.
-- quejas: NUNCA menciones la queja, ni reseñas negativas, ni cancelaciones, ni plantones, ni insinúes que tienen un problema. Solo úsala para elegir el tema de la pregunta (cómo se asignan los guías, cómo se avisan los cambios, dónde entran las reservas). El detalle del punto 2 es otro, positivo o neutro.`;
+Elige la más fuerte. Sin prueba literal, null.`;
 
 export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[], guia?: string): Promise<Evaluacion> {
-  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${estilo(lead.sector)}\n\n${esTurismo(lead.sector) ? RADAR : "Campo «radar»: null."}${guia && esTurismo(lead.sector) ? `\n\n${guia}` : ""}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
+  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${esTurismo(lead.sector) ? "Aquí SOLO decides si merece un email y por qué; el email lo escribe otra persona después. Deja asunto, cuerpo y linkedin en null." : estilo(lead.sector)}\n\n${esTurismo(lead.sector) ? RADAR : "Campo «radar»: null."}${guia && esTurismo(lead.sector) ? `\n\n${guia}` : ""}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
   const user = `EMPRESA: ${lead.empresa}
 Sector buscado: ${lead.sector} · Tipo en Google: ${lead.tipo || "?"} · Zona: ${lead.ciudad || "?"}
 Google: ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas
@@ -392,7 +391,7 @@ ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}${a.empleo ? `\n\nSU PÁGINA 
 const SeguimientoSchema = z.object({ cuerpo: z.string() });
 const SEGUIMIENTO_TURISMO = (n: 1 | 2) => `Ahora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). Mismo tono que el primero: profesional, sereno, sin vender y sin lenguaje comercial. Sin reprochar que no han contestado. Sin enlaces. Siempre en plural de empresa («no os contamos», «creemos»), nunca en primera persona del singular. No propongas llamada ni reunión.
 ${n === 1
-  ? `Seguimiento 1: 40-70 palabras. Aporta UN dato nuevo y útil del caso Fun & Tickets que no saliera en el primero y que encaje con su operativa (p. ej. las reseñas de todas las plataformas en un solo panel; unas 150 reservas al día que entran solas con un 99,96 % sin errores; unas 5 horas al día de trabajo manual menos). Después repite la pregunta del primer email, más fácil todavía: que se conteste con una palabra o una línea.`
+  ? `Seguimiento 1: 40-70 palabras. Aporta UNA idea nueva y concreta para SU operativa que no saliera en el primero, nombrando un tour, horario, canal o condición suya (de los hechos), y contada como algo que podrían ver funcionando. Si encaja, media frase de que así trabaja ya Fun & Tickets, sin repetir cifras del primero. Cómo trabajan por dentro no lo sabemos: en condicional. Después, una pregunta todavía más fácil que la del primero: que se conteste con una palabra o una línea. Nada que sirva igual para otra empresa.`
   : `Seguimiento 2 y último: 25-40 palabras. Entendemos que ahora no es prioridad; si en algún momento os viene bien que os contemos cómo lo hicimos en F&T, aquí estamos. Termina con: «¿Lo dejamos para más adelante?».`}
 Firma: «Un saludo,\\nGuille\\nALDIA Project · aldiaproject.es». Mantén la línea de baja del primer email al final.`;
 
@@ -400,7 +399,8 @@ export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensa
   const system = esTurismo(lead.sector) ? `${SOBRE_ALDIA}\n\n${SEGUIMIENTO_TURISMO(n)}` : `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
     ? `Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: ${esTurismo(lead.sector) ? "una cifra del caso Fun & Tickets que no saliera en el primero" : "otra pieza concreta que montaríamos en su negocio (sin casos de otros sectores ni cifras)"}, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas. Personalizado a ESTA empresa: nada que sirva igual para otra.`
     : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja. En los seguimientos NO propongas llamada ni pongas el enlace de la auditoría: aporta una idea y pregunta si les encaja.`;
-  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\n${esTurismo(lead.sector) ? "" : `Gancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}`}${lead.auditoria?.radar?.tipo === "quejas" ? "\nNUNCA menciones quejas, reseñas negativas ni cancelaciones, ni insinúes que tienen un problema." : ""}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
+  const fi = lead.auditoria?.ficha;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\n${fi ? `Hechos comprobados de su negocio:\n${fi.hechos.map((h) => `- ${h.dato}`).join("\n")}\nIdeas para ellos:\n${fi.ideas.map((x) => `- ${x.idea} → ${x.ganan}`).join("\n")}\n` : ""}${esTurismo(lead.sector) ? "" : `Gancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}`}${lead.auditoria?.radar?.tipo === "quejas" ? "\nNUNCA menciones quejas, reseñas negativas ni cancelaciones, ni insinúes que tienen un problema." : ""}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
   if (!esTurismo(lead.sector)) return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
   let aviso = "";
   for (let i = 0; i < 2; i++) {
@@ -410,6 +410,25 @@ export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensa
     aviso = `\n\nTu versión anterior no vale porque ${mal}. Escríbela de nuevo sin eso.`;
   }
   return null;   // no se guarda: se vuelve a intentar en otra pasada
+}
+/** Reglas que un primer email a turismo tiene que cumplir sí o sí, sin depender de la IA. */
+export function malPrimero(c: string, asunto: string): string | null {
+  const cuerpo = c.split(/\n[^\n]*SUOxpAf6USU/)[0], n = cuerpo.split(/\s+/).length, tras = cuerpo.replace(/^Hola[^\n]*\n+/, "");
+  if (!c.includes(VIDEO_FT_URL)) return "falta el enlace del vídeo";
+  if (!/Un saludo,\nGuille\nALDIA Project · aldiaproject\.es/.test(c)) return "la firma no es exacta";
+  if (!LINEA_BAJA.test(c)) return "falta la línea de baja exacta";
+  if (n > 150) return `es demasiado largo (${n} palabras; máximo 120)`;
+  if (n < 45) return "es demasiado corto";
+  if (/^[^.?]*(ALDIA|Fun & Tickets|hemos montado)/.test(tras)) return "la primera frase habla de nosotros y tiene que hablar de ellos";
+  if ((cuerpo.match(/\?/g) || []).length !== 1) return "tiene que haber exactamente una pregunta";
+  if (NOMBRA_QUEJA.test(cuerpo) || /[123]\s?★|mala experiencia/i.test(cuerpo)) return "alude a quejas, cancelaciones o problemas";
+  if (/(^|[^\p{L}])(yo|creo|pienso|quería|me gustaría|he visto|escribo)(?!\p{L})/iu.test(cuerpo)) return "habla en primera persona del singular";
+  if (/soluci[oó]n|optimiz|potenciar|siguiente nivel|sin compromiso|oportunidad|enhorabuena|nos encanta|con franqueza|se parece mucho a|[!¡—*]|\p{Extended_Pictographic}/iu.test(cuerpo)) return "usa palabras o signos prohibidos (lenguaje comercial, exclamaciones, rayas, emojis o negritas)";
+  if (/videollamada|una llamada|reuni[oó]n/i.test(cuerpo)) return "propone una llamada o reunión";
+  if (/€|euros|precio de|presupuesto de/i.test(cuerpo)) return "habla de dinero";
+  if (asunto.length > 70 || /ALDIA|Fun & Tickets|propuesta/i.test(asunto)) return "el asunto es largo o habla de nosotros";
+  if (/\[[^\]\n]{2,40}\]|\{[^}\n]{2,40}\}/.test(c)) return "tiene huecos sin rellenar";
+  return null;
 }
 /** Lo que un seguimiento a turismo nunca puede llevar (los textos salen sin que nadie los lea). */
 export function malSeguimiento(c: string): string | null {
@@ -553,6 +572,7 @@ export function tocaEnviar(quedan: number, minutos: number, desdeUltimo: number 
 }
 
 /** Por qué este borrador NO puede salir solo (null = puede). Las respuestas a un cliente nunca salen solas. */
+export const EN_REDACCION = "se está escribiendo su email a medida";
 export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if (m.canal !== "email" || !/^(primero|seguimiento[12])$/.test(m.tipo || "")) return "las respuestas las apruebas tú";
   if (!sectorActivo(lead.sector)) return "de momento solo escribimos en frío a turismo";
@@ -564,6 +584,7 @@ export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if (m.tipo === "primero" && !suyo && (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom)))) return "el email no es del dominio de su web";
   if (!esTurismo(lead.sector) && CASO_FT.test(m.cuerpo)) return "nombra el caso Fun & Tickets a una empresa que no es de turismo";
   if (lead.auditoria?.radar?.tipo === "quejas" && NOMBRA_QUEJA.test(m.cuerpo)) return "el email parece mencionar una queja de sus clientes";
+  if (m.tipo === "primero" && esTurismo(lead.sector) && !lead.auditoria?.calidad) return EN_REDACCION;
   if (!LINEA_BAJA.test(m.cuerpo)) return "le falta la línea de baja";
   if (m.cuerpo.length > 2600 || /\[[^\]\n]{2,40}\]/.test(m.cuerpo)) return "el texto tiene huecos o es demasiado largo";
   return null;

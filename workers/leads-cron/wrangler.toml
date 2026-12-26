@@ -10,7 +10,7 @@ BASE = "https://aldiasmart.pages.dev"
 
 [triggers]
 crons = [
-  "*/20 * * * *",           # buscar y seguimientos: las 24 h (buscar para solo si hay reserva para 5 días o 60 evaluadas)
+  "*/20 * * * *",           # buscar, seguimientos y redactar: las 24 h (buscar para solo si hay reserva para 5 días o 60 evaluadas)
   "30 7 * * *",             # repartir y diario: 08:30 Madrid, revisión del correo e informe en Novedades
   "*/10 6-21 * * *",        # respuestas: 07:00-22:50 Madrid, cada 10 min; y enviar (la función decide si es hora)
   "0 8,15 * * *",           # aprender: 09:00 Madrid (la de las 16:00 solo actúa si la primera falló)

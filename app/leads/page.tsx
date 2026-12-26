@@ -217,6 +217,18 @@ function Ficha({ id, token, cerrar, recargar }: { id: string; token: string; cer
               </div>
             )}
 
+            {l.auditoria?.calidad && (
+              <div className="field"><div className="field-top"><span>Calidad del email: {String(l.auditoria.calidad.nota).replace(".", ",")} sobre 10</span></div>
+                <div className="text-xs text-secondary">Personal {l.auditoria.calidad.personal} · Valor {l.auditoria.calidad.valor} · Ganas de contestar {l.auditoria.calidad.respuesta} · Natural {l.auditoria.calidad.natural}</div>
+              </div>
+            )}
+
+            {!!l.auditoria?.ficha?.hechos?.length && (
+              <div className="field"><div className="field-top"><span>Lo que sabemos de su negocio</span></div>
+                {l.auditoria.ficha.hechos.map((h: { dato: string; cita: string }, i: number) => <div key={i} style={{ marginBottom: 8 }}><b className="text-sm">{h.dato}</b><div className="text-xs text-secondary" style={{ fontStyle: "italic" }}>«{h.cita}»</div></div>)}
+              </div>
+            )}
+
             {borradores.map((m) => <Borrador key={m.id} m={m} ocupado={ocupado} hacer={hacer} />)}
 
             {!!hilo.length && (

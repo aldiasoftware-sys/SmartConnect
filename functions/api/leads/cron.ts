@@ -8,6 +8,7 @@
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
+//   redactar      escribe un primer email a medida por pasada, con juez de calidad (lib/server/redactor.ts).
 //   aprender      una vez al día: mide, ajusta el ritmo, cambia enfoques, saca lecciones y repone búsquedas (lib/server/aprender.ts).
 //   diario        08:30: revisa todo el correo, pone al día las fichas y deja el informe en Novedades (lib/server/diario.ts).
 //   enviar        envío automático, sin aprobación (25-12-2026): como mucho UN email por pasada, repartidos de 9:30 a 18:30, todos los días,
@@ -17,13 +18,14 @@ import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
-  SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, topeDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
+  SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, topeDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, EN_REDACCION, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
-import { SENALES, buscarPista } from "../../../lib/radar";
-import { aprender, guiaDe, leerAprendizaje } from "../../../lib/server/aprender";
+import { type Radar, SENALES, buscarPista, puntos } from "../../../lib/radar";
+import { aprender, guiaDe, leccionesDe, leerAprendizaje } from "../../../lib/server/aprender";
+import { type Ficha, hacerFicha, redactarPrimero } from "../../../lib/server/redactor";
 import { colaDeEnvio } from "../../../lib/server/enVivo";
 import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
@@ -54,6 +56,7 @@ async function latido({ env }: Ctx, tarea: string, r: Response) {
     : tarea === "radar" ? !j.leidas ? "Todas las webs al día (se releen cada 14 días)" : `${j.leidas} webs leídas · ${j.pistas?.length || 0} con señal · ${j.recuperadas?.length || 0} recuperadas`
     : tarea === "respuestas" ? (j.nuevas ? `${j.nuevas} respuestas nuevas` : "Correo revisado, sin respuestas nuevas")
     : tarea === "seguimientos" ? `${j.preparados} seguimientos preparados`
+    : tarea === "redactar" ? j.hecho || (j.nota ? `Email para ${j.empresa}: calidad ${j.nota} sobre 10` : `${j.empresa}: descartado el texto, ${j.fallo}`)
     : tarea === "aprender" ? j.hecho ? "Ya ha aprendido hoy" : j.que?.length ? j.que.join(" · ") : `Sin cambios: ${j.total?.positivas} conversaciones de ${j.total?.enviados} emails`
     : tarea === "bandeja" ? "Bandeja ordenada" : "Hecho";
   const at = new Date().toISOString(), ok = !!j.ok && !j.parado;
@@ -66,6 +69,7 @@ async function ejecutar(ctx: Ctx, tarea: string) {
   const { env } = ctx;
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
+    if (tarea === "redactar") return json({ ok: true, ...(await redactar(ctx)) });
     if (tarea === "aprender") return json({ ok: true, ...(await aprender(env, new URL(ctx.request.url).searchParams.get("forzar") === "1")) });
     if (tarea === "radar") return json({ ok: true, ...(await radar(ctx)) });
     if (tarea === "repartir") return json({ ok: true, ...(await repartir(ctx)) });
@@ -99,7 +103,7 @@ async function buscar(ctx: Ctx) {
   const [ap, tope, contador, listos] = await Promise.all([
     leerAprendizaje(env), topeDia(env),
     db<{ value: { dia: string; n: number } }[]>(env, "app_settings?key=eq.leads_evaluadas&select=value"),
-    db<{ id: string }[]>(env, "lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=eq.primero&select=id,leads!inner(etapa)&leads.etapa=in.(cualificado,pendiente)&limit=500"),
+    db<{ id: string }[]>(env, "leads?sector=eq.turismo&etapa=in.(cualificado,pendiente)&ultimo_envio=is.null&select=id&limit=500"),
   ]);
   const hoy = hoyMadrid(), hechas = contador[0]?.value?.dia === hoy ? contador[0].value.n : 0;
   if (hechas >= MAX_EVALUADAS_DIA) return { hecho: `Tope de ${MAX_EVALUADAS_DIA} empresas evaluadas hoy` };
@@ -107,7 +111,7 @@ async function buscar(ctx: Ctx) {
   // 1) primero, terminar de evaluar las empresas que quedaron en «encontrado» en pasadas anteriores
   const POR_EVALUAR = "leads?etapa=eq.encontrado&nota=is.null&fuente=eq.google_maps";
   let pendientes = await db<Lead[]>(env, `${POR_EVALUAR}&auditoria->pista->>fuerza=gte.2&order=auditoria->pista->>fuerza.desc,created_at.asc&limit=${LOTE}&select=*`);   // con señal, antes
-  if (llena && !pendientes.length) return { hecho: `Reserva llena: ${listos.length} emails listos, para unos ${Math.floor(listos.length / tope)} días` };
+  if (llena && !pendientes.length) return { hecho: `Reserva llena: ${listos.length} empresas buenas esperando, para unos ${Math.floor(listos.length / tope)} días` };
   if (!llena && pendientes.length < LOTE) {
     const ya = pendientes.map((l) => l.id);
     pendientes.push(...await db<Lead[]>(env, `${POR_EVALUAR}${ya.length ? `&id=not.in.(${ya.join(",")})` : ""}&order=created_at.asc&limit=${LOTE - ya.length}&select=*`));
@@ -157,28 +161,26 @@ async function buscar(ctx: Ctx) {
     try {
       const a = await auditarWeb(lead.web!);
       if (!a.emails.length) a.emails = lead.emails || [];   // los que encontró el radar, si la web falla justo ahora
-      const guia = guiaDe(ap);
-      const ev = await evaluar(env, lead, a, resenas, guia?.texto);
+      const ev = await evaluar(env, lead, a, resenas, leccionesDe(ap));
       const email = ev.email_elegido && a.emails.includes(ev.email_elegido.toLowerCase()) ? ev.email_elegido.toLowerCase() : a.emails[0] || null;
       const repetido = ev.nota >= NOTA_MINIMA && email ? await yaContactado(env, { id: lead.id, email, dominio: lead.dominio, telefono: lead.telefono, whatsapp: a.whatsapp }) : null;
-      const bueno = ev.nota >= NOTA_MINIMA && !!email && !!ev.cuerpo && !repetido;
+      const bueno = ev.nota >= NOTA_MINIMA && !!email && !repetido;
       await patchLead(env, lead.id, {
         nota: ev.nota, motivo: repetido ? `Repetida: ${repetido}` : ev.motivo, senales: ev.senales, servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho,
         email, emails: a.emails, contacto_nombre: ev.contacto_nombre, whatsapp: a.whatsapp, linkedin_url: a.linkedin,
         auditoria: {
           ...a, texto: a.texto.slice(0, 3000), empleo: a.empleo ? { ...a.empleo, texto: a.empleo.texto.slice(0, 1200) } : null, resenasGoogle: resenas,
-          ...(guia && ev.cuerpo ? { enfoque: guia.id } : {}),
           pista: lead.auditoria?.pista || null, radar_visto: new Date().toISOString(), radar_reev: lead.auditoria?.radar_reev,
           radar: ev.radar ? { ...ev.radar, url: ev.radar.tipo === "quejas" ? null : a.empleo?.url || a.url, at: new Date().toISOString() } : null,
         },
         etapa: bueno ? "cualificado" : "descartado",
-        proxima_accion: bueno ? "El primer email sale solo" : ev.nota >= NOTA_MINIMA ? "Buen encaje pero sin email: buscar contacto (LinkedIn/teléfono)" : null,
+        proxima_accion: bueno ? "Se le está escribiendo un email a medida" : ev.nota >= NOTA_MINIMA ? "Buen encaje pero sin email: buscar contacto (LinkedIn/teléfono)" : null,
       });
       hechos.push({ empresa: lead.empresa, nota: ev.nota });
       if (bueno) {
         if (busqueda) await db(env, `lead_busquedas?id=eq.${busqueda.id}`, { method: "PATCH", body: { cualificados: busqueda.cualificados + 1 } });
-        // Se queda «cualificado» con su borrador: `enviar` lo coge cuando le toque, los más antiguos primero.
-        await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
+        // Turismo: el email lo escribe después `redactar`, con calma. Otros sectores, el de la evaluación.
+        if (ev.cuerpo && lead.sector !== "turismo") await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo!, estado: "borrador" });
       }
     } catch (e: any) {
       if (falloIA(e)) {                              // la culpa no es de la empresa: se queda «encontrado» para la próxima pasada
@@ -191,6 +193,45 @@ async function buscar(ctx: Ctx) {
     }
   }
   return { busqueda: busqueda ? `${busqueda.consulta} · ${busqueda.zona}` : "(lote pendiente)", nuevos, descartados, evaluados: hechos };
+}
+
+// ---------------------------------------------------------------------
+/** Escribe UN primer email a medida (lib/server/redactor.ts). Empieza por las que van a salir antes: con señal y mejor nota. */
+async function redactar(ctx: Ctx) {
+  const { env } = ctx;
+  const [ap, tope, escritos] = await Promise.all([leerAprendizaje(env), topeDia(env), db<{ id: string }[]>(env, "leads?sector=eq.turismo&etapa=in.(cualificado,pendiente)&ultimo_envio=is.null&auditoria->calidad=not.is.null&select=id&limit=500")]);
+  if (escritos.length >= tope * 2) return { hecho: `${escritos.length} emails a medida listos, para ${Math.floor(escritos.length / tope)} días` };   // no más: así cada uno sale con lo último aprendido
+  const faltan = await db<{ id: string; nota: number; radar: Radar | null; n: string | null }[]>(env, "leads?sector=eq.turismo&etapa=in.(cualificado,pendiente)&ultimo_envio=is.null&email=not.is.null&web=not.is.null&auditoria->calidad=is.null&select=id,nota,radar:auditoria->radar,n:auditoria->>intentos_email&limit=300");
+  const id = faltan.filter((l) => Number(l.n || 0) < 3).sort((a, b) => Number(a.n || 0) - Number(b.n || 0) || puntos(b.radar) - puntos(a.radar) || b.nota - a.nota)[0]?.id;
+  if (!id) return { hecho: "Todos los emails escritos" };
+  const lead = (await db<Lead[]>(env, `leads?id=eq.${id}&select=*`))[0];
+  const previa = (lead.auditoria || {}) as NonNullable<Lead["auditoria"]>, n = Number(previa.intentos_email || 0) + 1;
+  await patchLead(env, id, { auditoria: { ...previa, intentos_email: n } });   // antes de empezar: si algo lo tumba, no se atasca aquí
+  const noVale = async (fallo: string, ficha?: Ficha | null) => {
+    const ultimo = n >= 3;
+    await patchLead(env, id, { auditoria: { ...previa, intentos_email: n, ...(ficha ? { ficha } : {}) }, ...(ultimo ? { etapa: "descartado", motivo: `Sin material para un email a la altura: ${fallo}`, proxima_accion: null } : {}) });
+    if (ultimo) await db(env, `lead_mensajes?lead_id=eq.${id}&estado=eq.borrador`, { method: "PATCH", body: { estado: "descartado", error: "No llegó a la calidad mínima" } });
+    return { empresa: lead.empresa, fallo };
+  };
+  try {
+    const ficha = previa.ficha || await hacerFicha(env, lead);
+    if (!ficha) return await noVale("su web no da datos suficientes");
+    const guia = guiaDe(ap);
+    const r = await redactarPrimero(env, lead, ficha, guia?.texto || "");
+    if ("fallo" in r) return await noVale(r.fallo, ficha);
+    // puede haber cambiado mientras se escribía (enviado a mano, descartado…)
+    const ahora = (await db<{ etapa: string; ultimo_envio: string | null }[]>(env, `leads?id=eq.${id}&select=etapa,ultimo_envio`))[0];
+    if (!ahora || ahora.ultimo_envio || !["cualificado", "pendiente"].includes(ahora.etapa)) return { empresa: lead.empresa, fallo: "ya no está en cola" };
+    await db(env, `lead_mensajes?lead_id=eq.${id}&estado=eq.borrador&canal=eq.email&tipo=eq.primero`, { method: "PATCH", body: { estado: "descartado", error: "Sustituido por el email a medida" } });
+    await nuevoMensaje(env, { lead_id: id, canal: "email", direccion: "saliente", tipo: "primero", asunto: r.asunto, cuerpo: r.cuerpo, estado: "borrador" });
+    await patchLead(env, id, { contacto_nombre: ficha.responsable, proxima_accion: "El primer email sale solo", auditoria: { ...previa, intentos_email: n, ficha, calidad: r.calidad, ...(guia ? { enfoque: guia.id } : {}) } });
+    return { empresa: lead.empresa, nota: r.calidad.nota };
+  } catch (e: any) {
+    if (!falloIA(e)) throw e;
+    await patchLead(env, id, { auditoria: previa });
+    await avisarFalloIA(env, e).catch(() => null);
+    return { parado: String(e?.message || e).slice(0, 200) };
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -222,7 +263,7 @@ async function radar(ctx: Ctx) {
       recuperadas.push(l.empresa);
     }
     await patchLead(env, l.id, {
-      auditoria: { ...previa, ...(a?.empleo ? { empleo: { ...a.empleo, texto: a.empleo.texto.slice(0, 1200) } } : {}), pista: pista || null, radar_visto: at, ...(otra ? { radar_reev: at } : {}) },
+      auditoria: { ...previa, ...(a?.empleo ? { empleo: { ...a.empleo, texto: a.empleo.texto.slice(0, 1200) } } : {}), pista: pista || null, radar_visto: at, ...(otra ? { radar_reev: at, calidad: null } : {}) },
       ...(otra ? { etapa: "encontrado", nota: null, emails, proxima_accion: "Volver a evaluar (radar)" } : {}),
     });
   }));
@@ -235,7 +276,8 @@ async function repartir(ctx: Ctx) {
   const cola = await db<(Mensaje & { leads: Lead })[]>(env, `lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=eq.primero&telegram_msg_id=is.null&leads.etapa=eq.cualificado&leads.sector=in.(${SECTORES_ACTIVOS.join(",")})&order=created_at.asc&limit=100&select=*,leads!inner(*)`);
   let enviadas = 0;
   for (const { leads: lead, ...m } of cola) {
-    if (enviadas >= 5 || !motivoNoAuto(lead, m)) continue;
+    const pega = motivoNoAuto(lead, m);
+    if (enviadas >= 5 || !pega || pega === EN_REDACCION) continue;
     await enviarTarjeta(env, lead, m, site(ctx));
     await patchLead(env, lead.id, { etapa: "pendiente" });
     enviadas++;
@@ -313,8 +355,12 @@ async function seguimientos(ctx: Ctx) {
       continue;
     }
     const toca = (l.seguimientos === 0 && dias >= 3) || (l.seguimientos === 1 && dias >= 5);
-    if (!toca || preparados >= 2 || esperando.size + preparados >= tope) continue;   // como mucho, los de un día en cola
+    if (!toca || preparados >= 1 || esperando.size + preparados >= tope) continue;   // como mucho, los de un día en cola
     const hist = await historial(env, l.id);
+    if (!l.auditoria?.ficha && l.web) {   // sin ficha no hay nada nuevo y suyo que contarles
+      const ficha = await hacerFicha(env, l).catch((e) => { if (falloIA(e)) throw e; return null; });
+      if (ficha) { l.auditoria = { ...(l.auditoria as any), ficha }; await patchLead(env, l.id, { auditoria: l.auditoria }); }
+    }
     let cuerpo: string | null;
     try { cuerpo = await redactarSeguimiento(env, l, hist, (l.seguimientos + 1) as 1 | 2); }
     catch (e: any) {
@@ -390,7 +436,7 @@ async function enviarSolos(ctx: Ctx) {
 
 // ---------------------------------------------------------------------
 /** Se vigila a sí mismo: si una tarea lleva demasiado sin dar señales o falla 3 veces seguidas, avisa por Telegram (una vez al día). */
-const MAX_HORAS: Record<string, number> = { enviar: 13, buscar: 2, seguimientos: 2, radar: 26, bandeja: 26, diario: 26, aprender: 26 };
+const MAX_HORAS: Record<string, number> = { enviar: 13, buscar: 2, seguimientos: 2, redactar: 2, radar: 26, bandeja: 26, diario: 26, aprender: 26 };
 async function vigilar({ env }: Ctx) {
   const dia = hoyMadrid();
   const filas = await db<{ key: string; value: { at?: string; fallos?: number; texto?: string; dia?: string } }[]>(env, "app_settings?or=(key.like.leads_latido_*,key.eq.leads_vigilancia)&select=key,value");

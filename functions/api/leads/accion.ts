@@ -46,12 +46,12 @@ export async function onRequestPost(ctx: Ctx) {
         const base = { empresa, sector: b.sector || null, tipo: null, ciudad: b.ciudad || null, rating: null, resenas: null, web };
         const ev = await evaluar(env, base, a, []);
         const email = ev.email_elegido && a.emails.includes(ev.email_elegido.toLowerCase()) ? ev.email_elegido.toLowerCase() : a.emails[0] || null;
-        const bueno = ev.nota >= NOTA_MINIMA && !!email && !!ev.cuerpo;
+        const bueno = ev.nota >= NOTA_MINIMA && !!email && (!!ev.cuerpo || b.sector === "turismo");
         const [lead] = await db<{ id: string }[]>(env, "leads", { method: "POST", prefer: "return=representation", body: {
           fuente: "manual", empresa, sector: b.sector || null, ciudad: b.ciudad || null, web, dominio, nota: ev.nota, motivo: ev.motivo, senales: ev.senales,
           servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho, email, emails: a.emails, contacto_nombre: ev.contacto_nombre,
           whatsapp: a.whatsapp, linkedin_url: a.linkedin, auditoria: { ...a, texto: a.texto.slice(0, 3000), radar: ev.radar ? { ...ev.radar, url: a.empleo?.url || a.url, at: new Date().toISOString() } : null },
-          etapa: bueno ? "cualificado" : "descartado", proxima_accion: bueno ? "Aprobar el primer email" : null,
+          etapa: bueno ? "cualificado" : "descartado", proxima_accion: bueno ? b.sector === "turismo" ? "Se le está escribiendo un email a medida" : "Aprobar el primer email" : null,
         } });
         // añadida a mano: el borrador se guarda aunque la nota sea baja (lo decidís vosotros)
         if (ev.cuerpo && email) await nuevoMensaje(env, { lead_id: lead.id, canal: "email", direccion: "saliente", tipo: "primero", asunto: ev.asunto, cuerpo: ev.cuerpo, estado: "borrador" });

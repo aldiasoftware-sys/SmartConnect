@@ -6,7 +6,7 @@ import { Mail, Radar as IconoRadar, Send, Sparkles } from "lucide-react";
 import { SENALES, type Radar, type TipoSenal } from "@/lib/radar";
 import type { EnVivo } from "@/lib/server/enVivo";
 
-const TAREAS: Record<string, string> = { enviar: "Envío", respuestas: "Respuestas", radar: "Radar", buscar: "Búsqueda y notas", seguimientos: "Seguimientos", aprender: "Aprendizaje", bandeja: "Bandeja", repartir: "Reparto", diario: "Revisión diaria", calendly: "Calendly" };
+const TAREAS: Record<string, string> = { enviar: "Envío", respuestas: "Respuestas", radar: "Radar", buscar: "Búsqueda y notas", seguimientos: "Seguimientos", redactar: "Redacción a medida", aprender: "Aprendizaje", bandeja: "Bandeja", repartir: "Reparto", diario: "Revisión diaria", calendly: "Calendly" };
 const TIPO: Record<string, string> = { primero: "Primer email", seguimiento1: "Seguimiento 1", seguimiento2: "Seguimiento 2" };
 const COLOR: Record<TipoSenal, string> = { empleo: "info", quejas: "warn", crecimiento: "ok" };
 const FILA = { textAlign: "left", cursor: "pointer", width: "100%", font: "inherit", color: "inherit" } as const;
@@ -58,7 +58,7 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
 
       <div className="mx-stats">
         <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Enviados hoy</span><span className="mx-ico"><Send /></span></div><div className="mx-stat-value">{d.hoy.length}</div><div className="mx-stat-sub">de {d.tope} al día</div></div>
-        <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Listos para salir</span><span className="mx-ico ink"><Mail /></span></div><div className="mx-stat-value">{salen.length}</div><div className="mx-stat-sub">{d.cola.length - salen.length} esperan vuestro OK</div></div>
+        <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Listos para salir</span><span className="mx-ico ink"><Mail /></span></div><div className="mx-stat-value">{salen.length}</div><div className="mx-stat-sub">{d.escribiendo} más escribiéndose</div></div>
         <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Con señal del radar</span><span className="mx-ico ok"><IconoRadar /></span></div><div className="mx-stat-value">{conSenal}</div><div className="mx-stat-sub">salen las primeras</div></div>
         <div className="mx-stat"><div className="mx-stat-top"><span className="mx-stat-label">Por evaluar</span><span className="mx-ico"><Sparkles /></span></div><div className="mx-stat-value">{d.pendientes}</div><div className="mx-stat-sub">{d.porEvaluar.length} con señal</div></div>
       </div>
@@ -66,11 +66,11 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
       <div className="grid-2-1">
         <div className="card">
           <h3 className="section-title">Próximos emails, en orden</h3>
-          {!d.cola.length && <p className="text-sm text-muted">No hay emails preparados. La búsqueda traerá más en las próximas horas.</p>}
+          {!d.cola.length && <p className="text-sm text-muted">{d.escribiendo ? "Se están escribiendo los siguientes, uno a uno." : "No hay emails preparados. La búsqueda traerá más en las próximas horas."}</p>}
           <div className="lc-list">
             {lista.map((c) => (
               <button key={`${c.id}${c.tipo}`} className="lc-item" style={FILA} onClick={() => abrir(c.id)}>
-                <div className="lc-top"><b>{c.empresa}</b><span>{[TIPO[c.tipo], c.ciudad, c.nota && `nota ${c.nota}`].filter(Boolean).join(" · ")}</span></div>
+                <div className="lc-top"><b>{c.empresa}</b><span>{[TIPO[c.tipo], c.ciudad, c.calidad && `calidad ${String(c.calidad).replace(".", ",")}`].filter(Boolean).join(" · ")}</span></div>
                 {(c.radar || c.pega) && <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
                   {c.radar && <><Senal r={c.radar} /><span className="text-xs text-secondary">{c.radar.resumen}</span></>}
                   {c.pega && <span className="text-xs" style={{ color: "var(--bad)" }}>Espera vuestro OK: {c.pega}</span>}
