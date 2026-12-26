@@ -139,7 +139,7 @@ async function buscar(ctx: Ctx) {
       if (!a.emails.length) a.emails = lead.emails || [];   // los que encontró el radar, si la web falla justo ahora
       const ev = await evaluar(env, lead, a, resenas);
       const email = ev.email_elegido && a.emails.includes(ev.email_elegido.toLowerCase()) ? ev.email_elegido.toLowerCase() : a.emails[0] || null;
-      const repetido = ev.nota >= NOTA_MINIMA && email ? await yaContactado(env, { id: lead.id, email, dominio: lead.dominio }) : null;
+      const repetido = ev.nota >= NOTA_MINIMA && email ? await yaContactado(env, { id: lead.id, email, dominio: lead.dominio, telefono: lead.telefono, whatsapp: a.whatsapp }) : null;
       const bueno = ev.nota >= NOTA_MINIMA && !!email && !!ev.cuerpo && !repetido;
       await patchLead(env, lead.id, {
         nota: ev.nota, motivo: repetido ? `Repetida: ${repetido}` : ev.motivo, senales: ev.senales, servicio: ev.servicio, valor_estimado: ev.valor_estimado, gancho: ev.gancho,

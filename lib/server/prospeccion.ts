@@ -651,11 +651,14 @@ export const GRATIS = /^(gmail|googlemail|hotmail|outlook|live|yahoo|icloud|me|m
 const YA_TOCADO = "pendiente,contactado,respondio,reunion,propuesta,ganado,perdido,baja";
 
 /** Motivo por el que NO hay que escribir a este lead (otro lead con el mismo email o dominio ya contactado, o ya le escribimos desde Gmail); null si está limpio. */
-export async function yaContactado(env: Env, lead: { id: string; email: string | null; dominio: string | null }) {
+export async function yaContactado(env: Env, lead: { id: string; email: string | null; dominio: string | null; telefono?: string | null; whatsapp?: string | null }) {
   const email = (lead.email || "").toLowerCase();
   const domEmail = email.split("@")[1] || "";
   const dominios = [...new Set([lead.dominio, GRATIS.test(domEmail) ? null : domEmail].filter(Boolean) as string[])];
-  const filtros = [email ? `email.ilike.${encodeURIComponent(email)}` : "", ...dominios.map((d) => `dominio.eq.${encodeURIComponent(d)}`), ...dominios.map((d) => `email.ilike.${encodeURIComponent("*@" + d)}`)].filter(Boolean);
+  const filtros = [email ? `email.ilike.${encodeURIComponent(email)}` : "", ...dominios.map((d) => `dominio.eq.${encodeURIComponent(d)}`), ...dominios.map((d) => `email.ilike.${encodeURIComponent("*@" + d)}`),
+    // mismo teléfono = misma empresa con otra marca y otra web (26-12-2026: «A Pie» en Sevilla, Córdoba y Málaga)
+    ...[...new Set([lead.telefono, lead.whatsapp].map((x) => (x || "").replace(/\D/g, "").slice(-9)).filter((x) => /^[6-9]\d{8}$/.test(x)))]
+      .flatMap((x) => [`telefono.ilike.*${x.split("").join("*")}`, `whatsapp.ilike.*${x.split("").join("*")}`])].filter(Boolean);
   if (filtros.length) {
     const otros = await db<{ empresa: string; etapa: string }[]>(env, `leads?id=neq.${lead.id}&etapa=in.(${YA_TOCADO})&or=(${filtros.join(",")})&select=empresa,etapa&limit=1`);
     if (otros[0]) return `Ya está en marcha como «${otros[0].empresa}» (${otros[0].etapa})`;
