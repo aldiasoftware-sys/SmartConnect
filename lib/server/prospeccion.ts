@@ -25,7 +25,8 @@ export type Env = NlEnv & {
   /** tarjetas nuevas al día como mucho (por defecto 15) */
   LEADS_LIMITE_DIA?: string;
   /** emails en frío que salen al día como mucho, contando los que aprueba Guille (por defecto 10) */
-  LEADS_AUTO_DIA?: string;
+  LEADS_AUTO_DIA?: string;   // fija los emails al día y anula el ritmo automático
+  LEADS_AUTO_MAX?: string;   // hasta dónde puede subir solo (25)
 };
 export type Ctx = { request: Request; env: Env };
 
@@ -115,6 +116,7 @@ export type Auditoria = {
   linkedin: string | null; instagram: string | null; tecnologia: string[]; reservas: string[]; chat: string[]; paginas: string[]; error?: string; resenasGoogle?: string[];
   empleo?: { url: string; texto: string } | null;
   pista?: Radar | null; radar?: Radar | null; radar_visto?: string; radar_reev?: string;   // ver lib/radar.ts
+  enfoque?: string;      // qué forma de email se ha probado con ellos (lib/server/aprender.ts)
 };
 
 const TECH: [string, RegExp][] = [
@@ -344,7 +346,7 @@ export const EvaluacionSchema = z.object({
 });
 export type Evaluacion = z.infer<typeof EvaluacionSchema>;
 
-async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, user: string, effort: "low" | "medium" | "high" = "medium"): Promise<z.infer<T>> {
+export async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, user: string, effort: "low" | "medium" | "high" = "medium"): Promise<z.infer<T>> {
   const msg = await anthropic(env).beta.messages.parse({
     model: MODEL, max_tokens: 8000,
     betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
@@ -366,8 +368,8 @@ Cómo se usa en el email (sin cambiar nada del resto de reglas):
 - empleo o crecimiento: el detalle del punto 2 es ese, dicho con naturalidad («hemos visto en vuestra web que buscáis guías»), y la pregunta va sobre lo que se complica al crecer (turnos, asignación y pagos de guías, reservas). Nunca digas ni insinúes que así no tendrían que contratar.
 - quejas: NUNCA menciones la queja, ni reseñas negativas, ni cancelaciones, ni plantones, ni insinúes que tienen un problema. Solo úsala para elegir el tema de la pregunta (cómo se asignan los guías, cómo se avisan los cambios, dónde entran las reservas). El detalle del punto 2 es otro, positivo o neutro.`;
 
-export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[]): Promise<Evaluacion> {
-  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${estilo(lead.sector)}\n\n${esTurismo(lead.sector) ? RADAR : "Campo «radar»: null."}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
+export async function evaluar(env: Env, lead: Pick<Lead, "empresa" | "sector" | "tipo" | "ciudad" | "rating" | "resenas" | "web">, a: Auditoria, resenas: string[], guia?: string): Promise<Evaluacion> {
+  const system = `Eres el responsable comercial de ALDIA. Decides qué empresas merecen un email y lo escribes.\n\n${SOBRE_ALDIA}\n\n${clienteIdeal(lead.sector)}\n\n${estilo(lead.sector)}\n\n${esTurismo(lead.sector) ? RADAR : "Campo «radar»: null."}${guia && esTurismo(lead.sector) ? `\n\n${guia}` : ""}\n\nSé exigente: preferimos 3 leads buenos a 20 regulares. Si no hay pruebas de dolor, la nota no pasa de 60. No inventes nada que no esté en los datos. ${a.emails.length ? "" : "No hay email: puntúa igual, pero deja email_elegido en null."}`;
   const user = `EMPRESA: ${lead.empresa}
 Sector buscado: ${lead.sector} · Tipo en Google: ${lead.tipo || "?"} · Zona: ${lead.ciudad || "?"}
 Google: ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas
@@ -515,17 +517,16 @@ export const notaAuto = (sector?: string | null) => (esTurismo(sector) ? NOTA_MI
 /** Solo salen solos los borradores creados desde que existe el aviso «Sale solo» en la tarjeta: los anteriores esperan OK. */
 export const AUTO_DESDE = "2026-12-15T14:00:00Z";
 export const REBOTES_FRENO = 2;          // rebotes en 3 días que paran el envío automático
-export const autoDia = (env: Env) => Number(env.LEADS_AUTO_DIA || 10);
-const FESTIVOS = /-(01-01|01-06|05-01|08-15|10-12|11-01|12-06|12-08|12-24|12-25|12-31)$/;
+/** Emails al día: lo decide el propio sistema (lib/server/aprender.ts), salvo que se fije LEADS_AUTO_DIA. */
+export const topeDia = async (env: Env) => Number(env.LEADS_AUTO_DIA) || (await db<{ tope: number | null }[]>(env, "app_settings?key=eq.leads_aprendizaje&select=tope:value->ritmo->tope"))[0]?.tope || 10;
 const CASO_FT = /fun\s*(&|and|y)\s*tickets|43\.000|3\.500 horas|99,96/i;
 const NOMBRA_QUEJA = /queja|reclamaci|reseñas? (negativ|mala)|cancel(aron|ó|aci[oó]n)|plant[oó]n|no se present|no apareci|última hora/i;
 const LINEA_BAJA = /no (volvemos|volveremos) a escribir/i;
 
-/** Minutos que quedan de la jornada de envío (lunes a viernes no festivos, 9:30-18:30 de Madrid). 0 = fuera de horario. */
+/** Minutos que quedan de la jornada de envío: todos los días del año, 9:30-18:30 de Madrid. 0 = fuera de horario. */
 export function minutosDeEnvio(d = new Date()) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
   const min = Number(p.hour) * 60 + Number(p.minute);
-  if (p.weekday === "Sat" || p.weekday === "Sun" || FESTIVOS.test(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(d))) return 0;
   return min >= 570 && min < 1110 ? 1110 - min : 0;
 }
 /** Reparte los que faltan entre lo que queda de día, con algo de azar para que no salgan a intervalos fijos. */
@@ -586,7 +587,7 @@ export async function avisarFalloIA(env: Env, e: any) {
   await db(env, "app_settings?on_conflict=key", { method: "POST", body: { key: "leads_ia_aviso", value: { dia }, updated_at: new Date().toISOString() }, prefer: "resolution=merge-duplicates" });
 }
 
-export type AjusteAuto = { pausa?: boolean; motivo?: string };
+export type AjusteAuto = { pausa?: boolean; motivo?: string; solo?: boolean; at?: string };   // solo = la ha puesto el sistema y se quita sola
 export const ajusteAuto = async (env: Env) => ((await db<{ value: AjusteAuto }[]>(env, "app_settings?key=eq.leads_auto&select=value"))[0]?.value || {}) as AjusteAuto;
 export const guardarAjusteAuto = (env: Env, value: AjusteAuto) =>
   db(env, "app_settings?on_conflict=key", { method: "POST", body: { key: "leads_auto", value, updated_at: new Date().toISOString() }, prefer: "resolution=merge-duplicates" });
@@ -603,7 +604,7 @@ export function tarjeta(lead: Lead, m: Mensaje, site: string) {
     m.asunto ? `<b>Asunto:</b> ${escH(m.asunto)}` : "",
     `<blockquote expandable>${escH(cortar(m.cuerpo, 2500))}</blockquote>`,
     "",
-    m.estado === "borrador" ? (motivoNoAuto(lead, m) ? `✋ Espera tu OK: ${escH(motivoNoAuto(lead, m)!)}.` : `⏱ Sale solo (L-V, de 9:30 a 18:30). No hace falta que lo apruebes.`) : "",
+    m.estado === "borrador" ? (motivoNoAuto(lead, m) ? `✋ Espera tu OK: ${escH(motivoNoAuto(lead, m)!)}.` : `⏱ Sale solo (cualquier día, de 9:30 a 18:30). No hace falta que lo apruebes.`) : "",
   ].filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== ""));
   const kb: { text: string; callback_data?: string; url?: string }[][] = [
     [{ text: "✅ Enviar", callback_data: `env:${m.id}` }, { text: "✏️ Cambiar", callback_data: `edi:${m.id}` }],

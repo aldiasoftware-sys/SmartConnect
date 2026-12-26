@@ -1,7 +1,8 @@
 // Leads › En vivo: qué está haciendo el sistema ahora mismo. La cola sale de la MISMA función que usa el envío automático,
 // así que lo que se ve en el panel es exactamente el orden en que van a salir los emails.
 import { db } from "./nl";
-import { type Env, type Lead, type Mensaje, AUTO_DESDE, ajusteAuto, autoDia, hoyMadrid, minutosDeEnvio, motivoNoAuto } from "./prospeccion";
+import { type Env, type Lead, type Mensaje, AUTO_DESDE, ajusteAuto, topeDia, hoyMadrid, minutosDeEnvio, motivoNoAuto } from "./prospeccion";
+import { type Aprendizaje, leerAprendizaje } from "./aprender";
 import { type Pesos, type Radar, ordenarCola, pesosDe } from "../radar";
 
 export type EnCola = Mensaje & { leads: Lead; radar: Radar | null; pega: string | null };
@@ -23,20 +24,22 @@ export type EnVivo = {
   at: string; pausa: string | null; horario: boolean; tope: number;
   hoy: { empresa: string; id: string; tipo: string; at: string }[];
   cola: { id: string; empresa: string; ciudad: string | null; nota: number | null; tipo: string; asunto: string | null; radar: Radar | null; pega: string | null }[];
+  aprendizaje: Aprendizaje;
   porEvaluar: Empresa[]; pendientes: number; pesos: Pesos;
   tareas: { tarea: string; at: string; ok: boolean; texto: string }[];
 };
 
 export async function estadoEnVivo(env: Env): Promise<EnVivo> {
   const desde = new Date(`${hoyMadrid()}T00:00:00+01:00`).toISOString();
-  const [{ cola, pesos }, ajuste, hoy, encontradas, latidos] = await Promise.all([
+  const [{ cola, pesos }, ajuste, hoy, encontradas, latidos, aprendizaje, tope] = await Promise.all([
     colaDeEnvio(env), ajusteAuto(env),
     db<{ enviado_at: string; tipo: string; leads: { id: string; empresa: string } }[]>(env, `lead_mensajes?estado=eq.enviado&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&enviado_at=gte.${desde}&order=enviado_at.desc&select=enviado_at,tipo,leads!inner(id,empresa)`),
     db<(Omit<Empresa, "radar"> & { radar: Radar | null })[]>(env, "leads?etapa=eq.encontrado&nota=is.null&fuente=eq.google_maps&select=id,empresa,ciudad,resenas,nota,radar:auditoria->pista&order=created_at.asc&limit=1000"),
     db<{ key: string; value: { at: string; ok: boolean; texto: string } }[]>(env, "app_settings?key=like.leads_latido_*&select=key,value"),
+    leerAprendizaje(env), topeDia(env),
   ]);
   return {
-    at: new Date().toISOString(), pausa: ajuste.pausa ? ajuste.motivo || "En pausa" : null, horario: !!minutosDeEnvio(), tope: autoDia(env),
+    at: new Date().toISOString(), pausa: ajuste.pausa ? ajuste.motivo || "En pausa" : null, horario: !!minutosDeEnvio(), tope, aprendizaje,
     hoy: hoy.map((m) => ({ empresa: m.leads.empresa, id: m.leads.id, tipo: m.tipo, at: m.enviado_at })),
     cola: cola.map((m) => ({ id: m.leads.id, empresa: m.leads.empresa, ciudad: m.leads.ciudad, nota: m.leads.nota, tipo: m.tipo || "", asunto: m.asunto, radar: m.radar, pega: m.pega })),
     porEvaluar: encontradas.filter((l): l is Empresa => (l.radar?.fuerza ?? 0) >= 2).sort((a, b) => b.radar.fuerza - a.radar.fuerza),

@@ -8,23 +8,27 @@
 //                 Después ordena la bandeja (lib/server/bandeja.ts): etiqueta lo nuevo y archiva lo automático.
 //   calendly      solo las reservas de Calendly (lib/server/calendly.ts); también va dentro de respuestas y bandeja.
 //   seguimientos  a los 3 y 8 días sin respuesta prepara un seguimiento corto; a los 15 días, el lead pasa a «perdido».
+//   aprender      una vez al día: mide, ajusta el ritmo, cambia enfoques, saca lecciones y repone búsquedas (lib/server/aprender.ts).
 //   diario        08:30: revisa todo el correo, pone al día las fichas y deja el informe en Novedades (lib/server/diario.ts).
-//   enviar        envío automático, sin aprobación (25-12-2026): como mucho UN email por pasada, repartidos de 9:30 a 18:30, L-V,
+//   enviar        envío automático, sin aprobación (25-12-2026): como mucho UN email por pasada, repartidos de 9:30 a 18:30, todos los días,
 //                 con tope diario y freno si hay rebotes (ver prospeccion.ts). Después avisa por Telegram sin sonido.
 // Cada pasada hace pocas peticiones (límite de subpeticiones de Cloudflare): n8n la repite cada pocos minutos.
 import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
   historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
-  SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, autoDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
+  SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, topeDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
 import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
 import { SENALES, buscarPista } from "../../../lib/radar";
+import { aprender, guiaDe, leerAprendizaje } from "../../../lib/server/aprender";
 import { colaDeEnvio } from "../../../lib/server/enVivo";
 import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
+const MAX_EVALUADAS_DIA = 60;   // tope de gasto en IA al día
+const DIAS_RESERVA = 5;          // con emails preparados para estos días, no hace falta evaluar más
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
 const site = (ctx: Ctx) => new URL(ctx.request.url).origin;
 
@@ -45,20 +49,24 @@ async function latido({ env }: Ctx, tarea: string, r: Response) {
   const j: any = await r.json();
   const texto = !j.ok ? `Error: ${String(j.error).slice(0, 160)}`
     : j.parado ? "Parado: Claude no responde"
-    : tarea === "enviar" ? (j.enviado ? `Enviado a ${j.enviado} (${j.hoy} de ${autoDia(env)} hoy)` : `Sin envío: ${j.motivo}`)
+    : tarea === "enviar" ? (j.enviado ? `Enviado a ${j.enviado} (${j.hoy} de ${j.tope} hoy)` : `Sin envío: ${j.motivo}`)
     : tarea === "buscar" ? (j.evaluados?.length ? `Evaluadas: ${j.evaluados.map((e: any) => `${String(e.empresa).slice(0, 40)} (${e.nota})`).join(", ")}` : j.hecho || `${j.busqueda}: ${j.nuevos} nuevas`)
     : tarea === "radar" ? !j.leidas ? "Todas las webs al día (se releen cada 14 días)" : `${j.leidas} webs leídas · ${j.pistas?.length || 0} con señal · ${j.recuperadas?.length || 0} recuperadas`
     : tarea === "respuestas" ? (j.nuevas ? `${j.nuevas} respuestas nuevas` : "Correo revisado, sin respuestas nuevas")
     : tarea === "seguimientos" ? `${j.preparados} seguimientos preparados`
+    : tarea === "aprender" ? j.hecho ? "Ya ha aprendido hoy" : j.que?.length ? j.que.join(" · ") : `Sin cambios: ${j.total?.positivas} conversaciones de ${j.total?.enviados} emails`
     : tarea === "bandeja" ? "Bandeja ordenada" : "Hecho";
-  const at = new Date().toISOString();
-  await db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: `leads_latido_${tarea}`, value: { at, ok: !!j.ok && !j.parado, texto }, updated_at: at } });
+  const at = new Date().toISOString(), ok = !!j.ok && !j.parado;
+  if (ok && tarea === "aprender" && j.hecho) return;
+  const previo = ok ? 0 : (await db<{ value: { fallos?: number } }[]>(env, `app_settings?key=eq.leads_latido_${tarea}&select=value`))[0]?.value?.fallos || 0;
+  await db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: `leads_latido_${tarea}`, value: { at, ok, texto, fallos: ok ? 0 : previo + 1 }, updated_at: at } });
 }
 
 async function ejecutar(ctx: Ctx, tarea: string) {
   const { env } = ctx;
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
+    if (tarea === "aprender") return json({ ok: true, ...(await aprender(env, new URL(ctx.request.url).searchParams.get("forzar") === "1")) });
     if (tarea === "radar") return json({ ok: true, ...(await radar(ctx)) });
     if (tarea === "repartir") return json({ ok: true, ...(await repartir(ctx)) });
     if (tarea === "enviar") return json({ ok: true, ...(await enviarSolos(ctx)) });
@@ -67,6 +75,7 @@ async function ejecutar(ctx: Ctx, tarea: string) {
     if (tarea === "calendly") return json({ ok: true, calendly });
     if (tarea === "respuestas") {
       const r = await respuestas(ctx);
+      await vigilar(ctx).catch(() => null);
       const hilos = new Set((await db<{ gmail_thread_id: string }[]>(ctx.env, "leads?gmail_thread_id=not.is.null&select=gmail_thread_id")).map((l) => l.gmail_thread_id));
       const bandeja = await ordenarBandeja(ctx.env, { hilosLeads: hilos }).catch((e) => ({ error: String(e) }));
       return json({ ok: true, ...r, calendly, bandeja });
@@ -86,10 +95,20 @@ async function ejecutar(ctx: Ctx, tarea: string) {
 // ---------------------------------------------------------------------
 async function buscar(ctx: Ctx) {
   const { env } = ctx;
+  // Trabaja las 24 h, pero solo gasta si hace falta: con reserva para varios días solo evalúa las que traen señal
+  const [ap, tope, contador, listos] = await Promise.all([
+    leerAprendizaje(env), topeDia(env),
+    db<{ value: { dia: string; n: number } }[]>(env, "app_settings?key=eq.leads_evaluadas&select=value"),
+    db<{ id: string }[]>(env, "lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=eq.primero&select=id,leads!inner(etapa)&leads.etapa=in.(cualificado,pendiente)&limit=500"),
+  ]);
+  const hoy = hoyMadrid(), hechas = contador[0]?.value?.dia === hoy ? contador[0].value.n : 0;
+  if (hechas >= MAX_EVALUADAS_DIA) return { hecho: `Tope de ${MAX_EVALUADAS_DIA} empresas evaluadas hoy` };
+  const llena = listos.length >= tope * DIAS_RESERVA;
   // 1) primero, terminar de evaluar las empresas que quedaron en «encontrado» en pasadas anteriores
   const POR_EVALUAR = "leads?etapa=eq.encontrado&nota=is.null&fuente=eq.google_maps";
   let pendientes = await db<Lead[]>(env, `${POR_EVALUAR}&auditoria->pista->>fuerza=gte.2&order=auditoria->pista->>fuerza.desc,created_at.asc&limit=${LOTE}&select=*`);   // con señal, antes
-  if (pendientes.length < LOTE) {
+  if (llena && !pendientes.length) return { hecho: `Reserva llena: ${listos.length} emails listos, para unos ${Math.floor(listos.length / tope)} días` };
+  if (!llena && pendientes.length < LOTE) {
     const ya = pendientes.map((l) => l.id);
     pendientes.push(...await db<Lead[]>(env, `${POR_EVALUAR}${ya.length ? `&id=not.in.(${ya.join(",")})` : ""}&order=created_at.asc&limit=${LOTE - ya.length}&select=*`));
   }
@@ -98,7 +117,7 @@ async function buscar(ctx: Ctx) {
   if (!pendientes.length) {
     // 2) si no hay, siguiente búsqueda de la cola
     busqueda = (await db<Busqueda[]>(env, "lead_busquedas?estado=in.(pendiente,en_curso)&order=prioridad.asc,created_at.asc&limit=1&select=*"))[0] || null;
-    if (!busqueda) return { hecho: "No quedan búsquedas pendientes: añade más en Leads › Búsquedas" };
+    if (!busqueda) return { hecho: "Sin búsquedas pendientes: mañana crea nuevas" };
     const { places, next } = await buscarPlaces(env, busqueda.consulta, busqueda.zona, busqueda.page_token);
     const ya = new Set((await db<{ place_id: string }[]>(env, `leads?place_id=in.(${places.map((p) => `"${p.id}"`).join(",") || '""'})&select=place_id`)).map((r) => r.place_id));
     const dominios = new Set((await db<{ dominio: string }[]>(env, `leads?dominio=in.(${places.map((p) => dominioDe(p.websiteUri)).filter(Boolean).map((d) => `"${d}"`).join(",") || '""'})&select=dominio`)).map((r) => r.dominio));
@@ -128,6 +147,7 @@ async function buscar(ctx: Ctx) {
 
   // 3) evaluar el lote
   const hechos: { empresa: string; nota: number }[] = [];
+  if (pendientes.length) await db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: "leads_evaluadas", value: { dia: hoy, n: hechas + pendientes.length }, updated_at: new Date().toISOString() } });
   for (const lead of pendientes) {
     const resenas: string[] = (lead.auditoria as any)?.resenasGoogle || [];
     // si una web tumba la función a media lectura, a la tercera se aparta en vez de atascar la cola
@@ -137,7 +157,8 @@ async function buscar(ctx: Ctx) {
     try {
       const a = await auditarWeb(lead.web!);
       if (!a.emails.length) a.emails = lead.emails || [];   // los que encontró el radar, si la web falla justo ahora
-      const ev = await evaluar(env, lead, a, resenas);
+      const guia = guiaDe(ap);
+      const ev = await evaluar(env, lead, a, resenas, guia?.texto);
       const email = ev.email_elegido && a.emails.includes(ev.email_elegido.toLowerCase()) ? ev.email_elegido.toLowerCase() : a.emails[0] || null;
       const repetido = ev.nota >= NOTA_MINIMA && email ? await yaContactado(env, { id: lead.id, email, dominio: lead.dominio, telefono: lead.telefono, whatsapp: a.whatsapp }) : null;
       const bueno = ev.nota >= NOTA_MINIMA && !!email && !!ev.cuerpo && !repetido;
@@ -146,6 +167,7 @@ async function buscar(ctx: Ctx) {
         email, emails: a.emails, contacto_nombre: ev.contacto_nombre, whatsapp: a.whatsapp, linkedin_url: a.linkedin,
         auditoria: {
           ...a, texto: a.texto.slice(0, 3000), empleo: a.empleo ? { ...a.empleo, texto: a.empleo.texto.slice(0, 1200) } : null, resenasGoogle: resenas,
+          ...(guia && ev.cuerpo ? { enfoque: guia.id } : {}),
           pista: lead.auditoria?.pista || null, radar_visto: new Date().toISOString(), radar_reev: lead.auditoria?.radar_reev,
           radar: ev.radar ? { ...ev.radar, url: ev.radar.tipo === "quejas" ? null : a.empleo?.url || a.url, at: new Date().toISOString() } : null,
         },
@@ -275,15 +297,19 @@ const DIAS = 864e5;
 async function seguimientos(ctx: Ctx) {
   const { env } = ctx;
   const ahora = Date.now();
-  const contactados = await db<Lead[]>(env, "leads?etapa=eq.contactado&nota=not.is.null&ultima_respuesta=is.null&ultimo_envio=not.is.null&order=ultimo_envio.asc&limit=30&select=*");
+  const [contactados, borradores, tope] = await Promise.all([
+    db<Lead[]>(env, "leads?etapa=eq.contactado&nota=not.is.null&ultima_respuesta=is.null&ultimo_envio=not.is.null&order=ultimo_envio.asc&limit=120&select=*"),
+    db<{ lead_id: string }[]>(env, "lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=in.(seguimiento1,seguimiento2)&select=lead_id&limit=500"), topeDia(env),
+  ]);
+  const esperando = new Set(borradores.map((b) => b.lead_id));
   let preparados = 0, perdidos = 0;
   for (const l of contactados) {
     const dias = (ahora - Date.parse(l.ultimo_envio!)) / DIAS;
-    const borrador = (await db<{ id: string }[]>(env, `lead_mensajes?lead_id=eq.${l.id}&estado=eq.borrador&canal=eq.email&select=id&limit=1`))[0];
-    if (borrador) continue;   // ya hay uno esperando aprobación
+    if (esperando.has(l.id)) continue;   // ya hay uno preparado
+    if (perdidos >= 10) break;
     if (l.seguimientos >= 2 && dias >= 7) { await patchLead(env, l.id, { etapa: "perdido", proxima_accion: null, notas: [l.notas, "Sin respuesta tras 2 seguimientos."].filter(Boolean).join("\n") }); perdidos++; continue; }
     const toca = (l.seguimientos === 0 && dias >= 3) || (l.seguimientos === 1 && dias >= 5);
-    if (!toca || preparados >= 2) continue;
+    if (!toca || preparados >= 2 || esperando.size + preparados >= tope) continue;   // como mucho, los de un día en cola
     const hist = await historial(env, l.id);
     let cuerpo: string;
     try { cuerpo = await redactarSeguimiento(env, l, hist, (l.seguimientos + 1) as 1 | 2); }
@@ -303,18 +329,26 @@ async function seguimientos(ctx: Ctx) {
 /** Envío automático. Devuelve siempre por qué ha enviado o no, para verlo en el registro del reloj. */
 async function enviarSolos(ctx: Ctx) {
   const { env } = ctx;
-  if ((await ajusteAuto(env)).pausa) return { enviado: null, motivo: "en pausa" };
+  const ajuste = await ajusteAuto(env);
+  if (ajuste.pausa) {
+    // las pausas que pone el propio sistema se levantan solas a los 3 días si la cuenta está sana; la de /pausa, solo con /seguir
+    if (!ajuste.solo || Date.now() - Date.parse(ajuste.at || "") < 3 * DIAS || (await rebotes(env)) >= REBOTES_FRENO) return { enviado: null, motivo: "en pausa" };
+    await guardarAjusteAuto(env, {});
+    const c = chats(env)[0];
+    if (c) await tg(env, "sendMessage", { chat_id: c, disable_notification: true, text: "▶️ La cuenta vuelve a estar sana: retomo los envíos." }).catch(() => null);
+  }
   const minutos = minutosDeEnvio();
   if (!minutos) return { enviado: null, motivo: "fuera de horario" };
   const desde = new Date(`${hoyMadrid()}T00:00:00+01:00`).toISOString();
+  const tope = await topeDia(env);
   const hoy = await db<{ enviado_at: string }[]>(env, `lead_mensajes?estado=eq.enviado&canal=eq.email&direccion=eq.saliente&tipo=in.(primero,seguimiento1,seguimiento2)&enviado_at=gte.${desde}&select=enviado_at&order=enviado_at.desc`);
-  if (hoy.length >= autoDia(env)) return { enviado: null, motivo: "tope del día" };
-  if (!tocaEnviar(autoDia(env) - hoy.length, minutos, hoy[0] ? (Date.now() - Date.parse(hoy[0].enviado_at)) / 60_000 : null)) return { enviado: null, motivo: "aún no toca (se reparten por el día)" };
+  if (hoy.length >= tope) return { enviado: null, motivo: "tope del día" };
+  if (!tocaEnviar(tope - hoy.length, minutos, hoy[0] ? (Date.now() - Date.parse(hoy[0].enviado_at)) / 60_000 : null)) return { enviado: null, motivo: "aún no toca (se reparten por el día)" };
   const chat = chats(env)[0];
   const devueltos = await rebotes(env);
   if (devueltos >= REBOTES_FRENO) {
-    await guardarAjusteAuto(env, { pausa: true, motivo: `${devueltos} correos devueltos en 3 días` });
-    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 He parado el envío automático: ${devueltos} correos devueltos en 3 días, y eso pone en riesgo la cuenta de Gmail. Mira los rebotes en la bandeja y escribe /seguir cuando quieras reanudar. Tus aprobaciones a mano siguen funcionando.` });
+    await guardarAjusteAuto(env, { pausa: true, solo: true, at: new Date().toISOString(), motivo: `${devueltos} correos devueltos en 3 días` });
+    if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 He parado el envío automático: ${devueltos} correos devueltos en 3 días, y eso pone en riesgo la cuenta de Gmail. Vuelve solo cuando esté limpia (mínimo 3 días); /seguir para reanudar ya. Tus aprobaciones a mano siguen funcionando.` });
     return { enviado: null, motivo: "freno por rebotes" };
   }
   const { cola } = await colaDeEnvio(env);
@@ -334,17 +368,35 @@ async function enviarSolos(ctx: Ctx) {
     try {
       await aprobarYEnviar(env, m.id, "auto");
       await marcar(`✅ Enviado solo a ${lead.email}`);
-      if (chat && !m.telegram_msg_id) await tg(env, "sendMessage", { chat_id: chat, disable_notification: true, link_preview_options: { is_disabled: true }, text: `✅ ${m.tipo === "primero" ? "Email" : "Seguimiento"} enviado a ${lead.empresa} (${lead.email}) · ${hoy.length + 1} de ${autoDia(env)} hoy${senal ? `\n📡 ${SENALES[senal.tipo]}: ${senal.resumen}` : ""}\n${site(ctx)}/leads?id=${lead.id}` }).catch(() => null);
-      return { enviado: lead.empresa, hoy: hoy.length + 1 };
+      if (chat && !m.telegram_msg_id) await tg(env, "sendMessage", { chat_id: chat, disable_notification: true, link_preview_options: { is_disabled: true }, text: `✅ ${m.tipo === "primero" ? "Email" : "Seguimiento"} enviado a ${lead.empresa} (${lead.email}) · ${hoy.length + 1} de ${tope} hoy${senal ? `\n📡 ${SENALES[senal.tipo]}: ${senal.resumen}` : ""}\n${site(ctx)}/leads?id=${lead.id}` }).catch(() => null);
+      return { enviado: lead.empresa, hoy: hoy.length + 1, tope };
     } catch (e: any) {
       const motivo = String(e?.message || e).slice(0, 200);
       await marcar("⚠️ No se envió");
       if (/Gmail (4|5)\d\d/.test(motivo)) {          // Gmail rechaza: no insistir
-        await guardarAjusteAuto(env, { pausa: true, motivo });
-        if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 Gmail ha rechazado un envío (${motivo}). He parado el envío automático; escribe /seguir para reanudar.` });
+        await guardarAjusteAuto(env, { pausa: true, solo: true, at: new Date().toISOString(), motivo });
+        if (chat) await tg(env, "sendMessage", { chat_id: chat, text: `🛑 Gmail ha rechazado un envío (${motivo}). He parado el envío automático y lo reintento solo en 3 días; /seguir para reanudar ya.` });
         return { enviado: null, motivo };
       }
     }
   }
   return { enviado: null, motivo: "nada listo" };
+}
+
+// ---------------------------------------------------------------------
+/** Se vigila a sí mismo: si una tarea lleva demasiado sin dar señales o falla 3 veces seguidas, avisa por Telegram (una vez al día). */
+const MAX_HORAS: Record<string, number> = { enviar: 13, buscar: 2, seguimientos: 2, radar: 26, bandeja: 26, diario: 26, aprender: 26 };
+async function vigilar({ env }: Ctx) {
+  const dia = hoyMadrid();
+  const filas = await db<{ key: string; value: { at?: string; fallos?: number; texto?: string; dia?: string } }[]>(env, "app_settings?or=(key.like.leads_latido_*,key.eq.leads_vigilancia)&select=key,value");
+  if (filas.find((f) => f.key === "leads_vigilancia")?.value.dia === dia) return;
+  const mal = filas.flatMap((f) => {
+    const t = f.key.replace("leads_latido_", ""), h = (Date.now() - Date.parse(f.value.at || "")) / 36e5;
+    if ((f.value.fallos || 0) >= 3) return [`${t}: ${f.value.fallos} fallos seguidos (${f.value.texto})`];
+    return MAX_HORAS[t] && h > MAX_HORAS[t] ? [`${t}: ${Math.round(h)} h sin funcionar`] : [];
+  });
+  const chat = chats(env)[0];
+  if (!mal.length || !chat) return;
+  await tg(env, "sendMessage", { chat_id: chat, text: `⚠️ Algo no va bien en ALDIA Leads:\n${mal.map((m) => `• ${m}`).join("\n")}` });
+  await db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: "leads_vigilancia", value: { dia }, updated_at: new Date().toISOString() } });
 }

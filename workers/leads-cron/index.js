@@ -1,8 +1,8 @@
 const TAREA = {
-  "*/20 22,23,0-4 * * *": "buscar",
+  "*/20 * * * *": ["buscar", "seguimientos"],
   "30 7 * * *": ["repartir", "diario"],
   "*/10 6-21 * * *": ["respuestas", "enviar"],   // el plan gratis solo da 5 relojes: el envío automático va con este
-  "0 8,15 * * 1-5": "seguimientos",
+  "0 8,15 * * *": "aprender",
   "5,35 22,23,0-5 * * *": ["bandeja", "radar"],
 };
 export default {

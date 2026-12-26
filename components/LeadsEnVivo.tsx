@@ -6,7 +6,7 @@ import { Mail, Radar as IconoRadar, Send, Sparkles } from "lucide-react";
 import { SENALES, type Radar, type TipoSenal } from "@/lib/radar";
 import type { EnVivo } from "@/lib/server/enVivo";
 
-const TAREAS: Record<string, string> = { enviar: "Envío", respuestas: "Respuestas", radar: "Radar", buscar: "Búsqueda y notas", seguimientos: "Seguimientos", bandeja: "Bandeja", repartir: "Reparto", diario: "Revisión diaria", calendly: "Calendly" };
+const TAREAS: Record<string, string> = { enviar: "Envío", respuestas: "Respuestas", radar: "Radar", buscar: "Búsqueda y notas", seguimientos: "Seguimientos", aprender: "Aprendizaje", bandeja: "Bandeja", repartir: "Reparto", diario: "Revisión diaria", calendly: "Calendly" };
 const TIPO: Record<string, string> = { primero: "Primer email", seguimiento1: "Seguimiento 1", seguimiento2: "Seguimiento 2" };
 const COLOR: Record<TipoSenal, string> = { empleo: "info", quejas: "warn", crecimiento: "ok" };
 const FILA = { textAlign: "left", cursor: "pointer", width: "100%", font: "inherit", color: "inherit" } as const;
@@ -41,6 +41,7 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
 
   if (!d) return error ? <div className="card"><p className="text-sm" style={{ margin: 0, color: "var(--bad)" }}>No se ha podido leer el estado: {error}</p></div> : <div className="mx-skeleton" style={{ height: 260, borderRadius: 18 }} />;
 
+  const ap = d.aprendizaje;
   const salen = d.cola.filter((c) => !c.pega);
   const conSenal = salen.filter((c) => c.radar).length;
   const estado = d.pausa ? ["bad", "En pausa"] : d.horario ? ["ok", "Enviando"] : ["", "Fuera de horario"];
@@ -51,7 +52,7 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
     <>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: "1rem" }}>
         <span className={`mx-pill ${estado[0]}`}><i />{estado[1]}</span>
-        <span className="text-sm text-secondary">{d.pausa || `Salen ${d.tope} emails al día, de lunes a viernes, repartidos de 9:30 a 18:30.`}</span>
+        <span className="text-sm text-secondary">{d.pausa || `Busca y prepara las 24 horas. Envía ${d.tope} emails al día, todos los días, de 9:30 a 18:30.`}</span>
         <span className="text-xs text-muted" style={{ marginLeft: "auto", color: error ? "var(--bad)" : undefined }}>{error ? `Sin conexión: datos de las ${hora(d.at)}` : `Actualizado a las ${hora(d.at)}`}</span>
       </div>
 
@@ -65,7 +66,7 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
       <div className="grid-2-1">
         <div className="card">
           <h3 className="section-title">Próximos emails, en orden</h3>
-          {!d.cola.length && <p className="text-sm text-muted">No hay emails preparados. La búsqueda de esta noche traerá más.</p>}
+          {!d.cola.length && <p className="text-sm text-muted">No hay emails preparados. La búsqueda traerá más en las próximas horas.</p>}
           <div className="lc-list">
             {lista.map((c) => (
               <button key={`${c.id}${c.tipo}`} className="lc-item" style={FILA} onClick={() => abrir(c.id)}>
@@ -100,10 +101,41 @@ export default function LeadsEnVivo({ token, abrir }: { token: string; abrir: (i
         </div>
       </div>
 
+      <div className="card" style={{ marginTop: "1.25rem" }}>
+        <h3 className="section-title">Lo que va aprendiendo</h3>
+        <p className="text-sm text-secondary" style={{ margin: "4px 0 12px" }}>
+          {ap.total.enviados ? `${ap.total.positivas} conversaciones de ${ap.total.enviados} empresas de turismo contactadas. ` : ""}Ritmo actual: {d.tope} al día ({ap.ritmo.motivo}). Cada día mide las respuestas y ajusta los siguientes emails.
+        </p>
+        <div className="grid-2-1">
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 6 }}>Formas de escribir que compiten</div>
+            <div className="lc-list">
+              {ap.enfoques.map((e) => {
+                const r = ap.resultados[e.id];
+                return (
+                  <div key={e.id} className="lc-item" style={{ opacity: e.activo ? 1 : 0.55 }} title={e.instruccion}>
+                    <div className="lc-top"><b>{e.nombre}</b><span>{r?.enviados ? `${r.positivas} de ${r.enviados}` : "aún sin datos"}</span></div>
+                    <p className="text-xs text-secondary" style={{ margin: "4px 0 0" }}>{e.activo ? (r?.enviados || 0) < 40 ? "Probando: hacen falta unos 40 emails para sacar conclusiones" : `${Math.round((ap.prob[e.id] || 0) * 100)} % de probabilidad de ser la mejor` : `Retirada: ${e.motivo}`}</p>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="eyebrow" style={{ margin: "16px 0 6px" }}>Lecciones que ya aplica</div>
+            {!ap.lecciones.length ? <p className="text-sm text-muted">Todavía ninguna con pruebas suficientes.</p>
+              : <div className="lc-list">{ap.lecciones.map((l, i) => <div key={i} className="lc-item"><p className="text-sm" style={{ margin: 0, lineHeight: 1.5 }}>{l.texto}</p><p className="text-xs text-muted" style={{ margin: "4px 0 0", lineHeight: 1.45 }}>{l.prueba}</p></div>)}</div>}
+          </div>
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 6 }}>Cambios que ha hecho solo</div>
+            {!ap.diario.length ? <p className="text-sm text-muted">Aún ninguno.</p>
+              : <div className="lc-list">{ap.diario.slice(0, 8).map((x) => <div key={x.fecha} className="lc-item"><div className="lc-top"><b>{new Date(`${x.fecha}T12:00:00`).toLocaleDateString("es-ES", { day: "numeric", month: "long" })}</b></div>{x.que.map((q, i) => <p key={i} className="text-xs text-secondary" style={{ margin: "4px 0 0", lineHeight: 1.45 }}>{q}</p>)}</div>)}</div>}
+          </div>
+        </div>
+      </div>
+
       {!!d.porEvaluar.length && (
         <div className="card" style={{ marginTop: "1.25rem" }}>
           <h3 className="section-title">Detectadas por el radar, pendientes de nota</h3>
-          <p className="text-sm text-secondary" style={{ margin: "4px 0 8px" }}>Se evalúan las primeras esta noche. Solo las que pasan de 70 reciben un email.</p>
+          <p className="text-sm text-secondary" style={{ margin: "4px 0 8px" }}>Son las primeras que se evalúan. Solo las que pasan de 70 reciben un email.</p>
           <div className="lc-list">
             {d.porEvaluar.map((e) => (
               <button key={e.id} className="lc-item" style={FILA} onClick={() => abrir(e.id)}>

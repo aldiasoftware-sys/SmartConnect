@@ -4,7 +4,7 @@
 // Lo que tarda (Claude, Gmail) va en waitUntil para contestar a Telegram al momento.
 import { json, db } from "../../../lib/server/nl";
 import {
-  Env, Lead, Mensaje, ajusteAuto, aprobarYEnviar, autoDia, guardarAjusteAuto, chats, descartar, enviarTarjeta, getLead, getMensaje, hoyMadrid, nuevoMensaje, otraVersion, tg,
+  Env, Lead, Mensaje, ajusteAuto, aprobarYEnviar, topeDia, guardarAjusteAuto, chats, descartar, enviarTarjeta, getLead, getMensaje, hoyMadrid, nuevoMensaje, otraVersion, tg,
 } from "../../../lib/server/prospeccion";
 
 type Ctx = { request: Request; env: Env; waitUntil: (p: Promise<unknown>) => void };
@@ -83,7 +83,7 @@ export async function onRequestPost(ctx: Ctx) {
     if (/^\/(pausa|seguir)/.test(texto)) {
       const pausa = texto.startsWith("/pausa");
       ctx.waitUntil(guardarAjusteAuto(env, pausa ? { pausa: true, motivo: "lo paraste tú" } : {})
-        .then(() => tg(env, "sendMessage", { chat_id: msg.chat.id, text: pausa ? "⏸ Envío automático parado. Nada sale sin tu OK hasta que escribas /seguir." : `▶️ Envío automático en marcha: hasta ${autoDia(env)} emails al día, de lunes a viernes.` }))
+        .then(async () => tg(env, "sendMessage", { chat_id: msg.chat.id, text: pausa ? "⏸ Envío automático parado. Nada sale sin tu OK hasta que escribas /seguir." : `▶️ Envío automático en marcha: hasta ${await topeDia(env)} emails al día, todos los días.` }))
         .catch((e) => tg(env, "sendMessage", { chat_id: msg.chat.id, text: `⚠️ ${String(e?.message || e).slice(0, 300)}` })));
       return json({ ok: true });
     }
@@ -116,7 +116,7 @@ async function resumen(env: Env, chat: number, site: string) {
     `Para aprobar: ${n("pendiente")} · en cola: ${n("cualificado")}`,
     `Contactadas: ${n("contactado")} · han respondido: ${n("respondio")}`,
     `Reuniones: ${n("reunion")} · propuestas: ${n("propuesta")} · ganadas: ${n("ganado")}`,
-    `Emails enviados hoy: ${env_hoy} de ${autoDia(env)}`,
+    `Emails enviados hoy: ${env_hoy} de ${await topeDia(env)}`,
     auto.pausa ? `Envío automático: PARADO (${auto.motivo || "sin motivo"}) · /seguir` : "Envío automático: en marcha · /pausa para pararlo",
     `\n${site}/leads`,
   ].join("\n") });

@@ -11,7 +11,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { db } from "./nl";
 import {
-  type Env, type Lead, GRATIS, MODEL, ajusteAuto, anthropic, autoDia, avisarFalloIA, chats, falloIA, gmail, gmailToken, hoyMadrid, patchLead, sinCita, textoDe, tg,
+  type Env, type Lead, GRATIS, MODEL, ajusteAuto, anthropic, topeDia, avisarFalloIA, chats, falloIA, gmail, gmailToken, hoyMadrid, patchLead, sinCita, textoDe, tg,
 } from "./prospeccion";
 
 export type Informe = {
@@ -153,7 +153,7 @@ export async function revisionDiaria(env: Env, site: string, responder: (lead: L
   const empresaDe = (id: string) => hilos.get(id)?.empresa;
   const material = [
     `Hoy: ${hoy}. Periodo: desde ${desde}.`,
-    `CIFRAS: ${JSON.stringify(cifras)}. Tope de envío: ${autoDia(env)} al día, L-V. ${sistema.join(". ")}`,
+    `CIFRAS: ${JSON.stringify(cifras)}. Tope de envío: ${await topeDia(env)} al día, todos los días. ${sistema.join(". ")}`,
     `EMPRESAS QUE HAN CONTESTADO (y etapa en la que están): ${[...contestaron].map(([e, t]) => `${e} (${t})`).join("; ") || "ninguna"}`,
     `FICHAS ABIERTAS EN EL CRM:\n${activas.map((l) => JSON.stringify({ id: l.id, empresa: l.empresa, etapa: l.etapa, email: l.email, proxima_accion: (l as any).proxima_accion, notas: corta((l.notas || "").slice(-1800), 1800) })).join("\n") || "ninguna"}`,
     `SEÑALES NUEVAS DEL RADAR (empresas sin contactar a las que se escribirá primero): ${senales.map((l) => `${l.empresa}: ${l.resumen}`).join("; ") || "ninguna"}`,
