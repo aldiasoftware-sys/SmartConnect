@@ -539,15 +539,12 @@ export function tocaEnviar(quedan: number, minutos: number, desdeUltimo: number 
 export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if (m.canal !== "email" || !/^(primero|seguimiento[12])$/.test(m.tipo || "")) return "las respuestas las apruebas tú";
   if (m.tipo === "primero" && !sectorActivo(lead.sector)) return "de momento solo escribimos en frío a turismo";
-  if ((lead.nota ?? 0) < notaAuto(lead.sector)) return `nota por debajo de ${notaAuto(lead.sector)}`;
+  if (m.tipo === "primero" && (lead.nota ?? 0) < notaAuto(lead.sector)) return `nota por debajo de ${notaAuto(lead.sector)}`;
   const dom = (lead.email || "").toLowerCase().split("@")[1];
   if (!dom) return "no tiene email";
-  // Un gmail o similar vale si es el que publican ellos mismos en su web (26-12-2026)
-  const suyo = esTurismo(lead.sector) && GRATIS.test(dom) && (lead.emails || []).includes((lead.email || "").toLowerCase());
-  // misma marca con otra terminación: mytoptour.org y soporte@mytoptour.es
-  const marca = (d: string) => d.split(".").slice(-2)[0];
-  const hermano = !!lead.dominio && marca(dom).length >= 6 && marca(dom) === marca(lead.dominio) && (lead.emails || []).includes((lead.email || "").toLowerCase());
-  if (!suyo && !hermano && (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom)))) return "el email no es del dominio de su web";
+  // Vale cualquier email que publiquen ellos en su web, aunque sea de otro dominio (26-12-2026, Guille: nada de aprobar a mano)
+  const suyo = esTurismo(lead.sector) && (lead.emails || []).includes((lead.email || "").toLowerCase());
+  if (!suyo && (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom)))) return "el email no es del dominio de su web";
   if (!esTurismo(lead.sector) && CASO_FT.test(m.cuerpo)) return "nombra el caso Fun & Tickets a una empresa que no es de turismo";
   if (lead.auditoria?.radar?.tipo === "quejas" && NOMBRA_QUEJA.test(m.cuerpo)) return "el email parece mencionar una queja de sus clientes";
   if (!LINEA_BAJA.test(m.cuerpo)) return "le falta la línea de baja";
