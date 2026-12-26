@@ -145,7 +145,6 @@ const CHAT: [string, RegExp][] = [
   ["Chatbot IA", /botpress|voiceflow|chatbase|landbot|dialogflow|typebot/i],
 ];
 
-const EMAIL_RX = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 const EMAIL_MALO = /(\.(png|jpe?g|gif|webp|svg)$|sentry|wixpress|example\.|domain\.|email\.com$|tuemail|youremail|@sentry|godaddy|cloudflare|@2x|u00|agpd\.es|aepd\.es|^(tu|you|your|name|nombre|email|correo)@|^(legal|lopd|rgpd|gdpr|dpo|dpd|privacidad|privacy|protecciondedatos|careers|jobs|empleo|rrhh|cv|webmaster|no-?reply|abuse)@)/i;
 /** Direcciones de atención al cliente: solo si no hay otra. */
 const EMAIL_ULTIMO = /^(soporte|support|help|ayuda|reclamaciones|marketing|comercialsur)@/i;
@@ -153,6 +152,16 @@ const PAGINA_EMPLEO_URL = /trabaj[ao]|empleo|unete|career|\/jobs?\b|vacan|join-|
 const PAGINA_LEGAL_URL = /legal|privacidad|privacy|terminos|condiciones|terms|impress/i;
 /** Emails ocultos por Cloudflare (data-cfemail). */
 const cfEmail = (h: string) => { const k = parseInt(h.slice(0, 2), 16); return (h.slice(2).match(/../g) || []).map((x) => String.fromCharCode(parseInt(x, 16) ^ k)).join(""); };
+/** Emails de un texto mirando solo alrededor de cada «@»: pasar la expresión por un HTML entero con código o imágenes incrustadas
+ *  llegaba a 3 s de CPU y Cloudflare corta la petición (error 1102). */
+function emailsEn(t: string): string[] {
+  const out: string[] = [];
+  for (let i = t.indexOf("@"), n = 0; i >= 0 && n < 400; i = t.indexOf("@", i + 1), n++) {
+    const antes = t.slice(Math.max(0, i - 64), i).match(/[a-z0-9._%+-]+$/i), despues = t.slice(i + 1, i + 80).match(/^[a-z0-9.-]+\.[a-z]{2,}/i);
+    if (antes && despues) out.push(`${antes[0]}@${despues[0]}`);
+  }
+  return out;
+}
 export const limpiaHtml = (h: string) => h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>|<svg[\s\S]*?<\/svg>/gi, " ")
   .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section)>/gi, "\n").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#?\w+;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
@@ -180,15 +189,18 @@ export async function auditarWeb(web: string): Promise<Auditoria> {
   const deEmpleo = internas.find((u) => PAGINA_EMPLEO_URL.test(u.replace(/\?.*$/, "")));
   const ordenadas = [...utiles.filter((u) => /contact/i.test(u)).slice(0, 1), ...(deEmpleo ? [deEmpleo] : []), ...utiles.filter((u) => /reserv|book|cita/i.test(u)), ...utiles].filter((u, i, a) => a.indexOf(u) === i);
   for (const u of ordenadas.slice(0, 3)) { const p = await bajar(u, 6000); if (p) { htmls.push(p.html); paginas.push(p.url); } }
-  const buscarEmails = () => {
-    // muchas webs esconden el email letra a letra (&#105;&#110;…)
-    const t = htmls.join("\n").replace(/&#(x?)([0-9a-f]{2,4});/gi, (_, x, n) => String.fromCharCode(parseInt(n, x ? 16 : 10))).replace(/%40/g, "@");
-    const mailtos = Array.from(t.matchAll(/mailto:([^"'?\s>]+)/gi)).map((m) => { try { return decodeURIComponent(m[1]); } catch { return m[1]; } });
-    const ocultos = Array.from(t.matchAll(/data-cfemail="([0-9a-f]+)"/gi)).map((m) => cfEmail(m[1]));
+  const vistos = new Set<string>(); let leidos = 0;
+  const buscarEmails = () => {                       // cada página se mira una sola vez
+    for (; leidos < htmls.length; leidos++) {
+      // muchas webs esconden el email letra a letra (&#105;&#110;…)
+      const t = htmls[leidos].replace(/&#(x?)([0-9a-f]{2,4});/gi, (_, x, n) => String.fromCharCode(parseInt(n, x ? 16 : 10))).replace(/%40/g, "@");
+      const ocultos = Array.from(t.matchAll(/data-cfemail="([0-9a-f]+)"/gi)).map((m) => cfEmail(m[1]));
+      const mailtos = Array.from(t.matchAll(/mailto:([^"'?\s>]{3,120})/gi)).map((m) => { try { return decodeURIComponent(m[1]); } catch { return m[1]; } });
+      const suyos = emailsEn(t).filter((e) => host && e.toLowerCase().endsWith(`@${host}`));   // en el código solo valen los de su dominio
+      for (const e of [...mailtos, ...ocultos, ...emailsEn(limpiaHtml(t)), ...suyos]) vistos.add(e.toLowerCase().trim().replace(/[.,;:]+$/, ""));
+    }
     const orden = (e: string) => (EMAIL_ULTIMO.test(e) ? 2 : 0) + (host && e.endsWith(`@${host}`) ? 0 : 1);
-    return Array.from(new Set([...mailtos, ...ocultos, ...(limpiaHtml(t).match(EMAIL_RX) || []),
-      ...(t.match(EMAIL_RX) || []).filter((e) => host && e.toLowerCase().endsWith(`@${host}`))].map((e) => e.toLowerCase().trim().replace(/[.,;:]+$/, ""))))
-      .filter((e) => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) && !EMAIL_MALO.test(e)).sort((x, y) => orden(x) - orden(y)).slice(0, 8);
+    return Array.from(vistos).filter((e) => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) && !EMAIL_MALO.test(e)).sort((x, y) => orden(x) - orden(y)).slice(0, 8);
   };
   let emails = buscarEmails();
   if (!emails.length) {

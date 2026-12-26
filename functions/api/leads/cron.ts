@@ -130,6 +130,10 @@ async function buscar(ctx: Ctx) {
   const hechos: { empresa: string; nota: number }[] = [];
   for (const lead of pendientes) {
     const resenas: string[] = (lead.auditoria as any)?.resenasGoogle || [];
+    // si una web tumba la función a media lectura, a la tercera se aparta en vez de atascar la cola
+    const intentos = Number((lead.auditoria as any)?.intentos || 0);
+    if (intentos >= 3) { await patchLead(env, lead.id, { nota: 0, etapa: "descartado", motivo: "Error al evaluar: su web no se puede leer" }); continue; }
+    await patchLead(env, lead.id, { auditoria: { ...(lead.auditoria || {}), intentos: intentos + 1 } as any });
     try {
       const a = await auditarWeb(lead.web!);
       if (!a.emails.length) a.emails = lead.emails || [];   // los que encontró el radar, si la web falla justo ahora
@@ -156,6 +160,7 @@ async function buscar(ctx: Ctx) {
       }
     } catch (e: any) {
       if (falloIA(e)) {                              // la culpa no es de la empresa: se queda «encontrado» para la próxima pasada
+        await patchLead(env, lead.id, { auditoria: { ...(lead.auditoria || {}), intentos } as any });
         await avisarFalloIA(env, e).catch(() => null);
         return { parado: String(e?.message || e).slice(0, 200), evaluados: hechos };
       }
@@ -167,7 +172,7 @@ async function buscar(ctx: Ctx) {
 }
 
 // ---------------------------------------------------------------------
-const LOTE_RADAR = 4;           // webs por pasada (hasta 7 peticiones cada una; Cloudflare corta en 50)
+const LOTE_RADAR = 3;           // webs por pasada (Cloudflare limita las peticiones y la CPU)
 const RELEER_DIAS = 14;
 async function radar(ctx: Ctx) {
   const { env } = ctx;
@@ -175,6 +180,9 @@ async function radar(ctx: Ctx) {
   let lote = await db<Lead[]>(env, `${base}&auditoria->>radar_visto=is.null&order=nota.desc.nullslast,created_at.asc&limit=${LOTE_RADAR}&select=*`);
   if (!lote.length) lote = await db<Lead[]>(env, `${base}&auditoria->>radar_visto=lt.${new Date(Date.now() - RELEER_DIAS * 864e5).toISOString()}&order=auditoria->>radar_visto.asc&limit=${LOTE_RADAR}&select=*`);
   const pistas: string[] = [], recuperadas: string[] = [];
+  // marcadas ANTES de leerlas: si una web enorme tumba la pasada, la siguiente no vuelve a atascarse en ella
+  const at = new Date().toISOString();
+  await Promise.all(lote.map((l) => patchLead(env, l.id, { auditoria: { ...(l.auditoria || {}), radar_visto: at } as Lead["auditoria"] })));
   await Promise.all(lote.map(async (l) => {
     const previa = (l.auditoria || {}) as NonNullable<Lead["auditoria"]>;
     const a = await auditarWeb(l.web!).catch(() => null);
@@ -187,7 +195,6 @@ async function radar(ctx: Ctx) {
     const conEmail = l.etapa === "descartado" && nota >= NOTA_MINIMA && !l.email && emails.length > 0;
     const conSenal = (l.etapa === "cualificado" || (l.etapa === "descartado" && nota < NOTA_MINIMA)) && !previa.radar && (pista?.fuerza ?? 0) >= 2;
     const otra = !previa.radar_reev && !repetida && (conEmail || conSenal);
-    const at = new Date().toISOString();
     if (otra) {
       await db(env, `lead_mensajes?lead_id=eq.${l.id}&estado=eq.borrador`, { method: "PATCH", body: { estado: "descartado", error: "Se reescribe con la señal del radar" } });
       recuperadas.push(l.empresa);
