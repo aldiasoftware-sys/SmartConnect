@@ -544,7 +544,7 @@ export function motivoNoAuto(lead: Lead, m: Mensaje): string | null {
   if (!dom) return "no tiene email";
   // Vale cualquier email que publiquen ellos en su web, aunque sea de otro dominio (26-12-2026, Guille: nada de aprobar a mano)
   const suyo = esTurismo(lead.sector) && (lead.emails || []).includes((lead.email || "").toLowerCase());
-  if (!suyo && (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom)))) return "el email no es del dominio de su web";
+  if (m.tipo === "primero" && !suyo && (!lead.dominio || (dom !== lead.dominio && !dom.endsWith("." + lead.dominio) && !lead.dominio.endsWith("." + dom)))) return "el email no es del dominio de su web";
   if (!esTurismo(lead.sector) && CASO_FT.test(m.cuerpo)) return "nombra el caso Fun & Tickets a una empresa que no es de turismo";
   if (lead.auditoria?.radar?.tipo === "quejas" && NOMBRA_QUEJA.test(m.cuerpo)) return "el email parece mencionar una queja de sus clientes";
   if (!LINEA_BAJA.test(m.cuerpo)) return "le falta la línea de baja";
