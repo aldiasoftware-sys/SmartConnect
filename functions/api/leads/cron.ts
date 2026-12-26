@@ -302,7 +302,7 @@ async function seguimientos(ctx: Ctx) {
     db<{ lead_id: string }[]>(env, "lead_mensajes?estado=eq.borrador&canal=eq.email&tipo=in.(seguimiento1,seguimiento2)&select=lead_id&limit=500"), topeDia(env),
   ]);
   const esperando = new Set(borradores.map((b) => b.lead_id));
-  let preparados = 0, perdidos = 0;
+  let preparados = 0, perdidos = 0, descartados = 0;
   for (const l of contactados) {
     const dias = (ahora - Date.parse(l.ultimo_envio!)) / DIAS;
     if (esperando.has(l.id)) continue;   // ya hay uno preparado
@@ -311,18 +311,19 @@ async function seguimientos(ctx: Ctx) {
     const toca = (l.seguimientos === 0 && dias >= 3) || (l.seguimientos === 1 && dias >= 5);
     if (!toca || preparados >= 2 || esperando.size + preparados >= tope) continue;   // como mucho, los de un día en cola
     const hist = await historial(env, l.id);
-    let cuerpo: string;
+    let cuerpo: string | null;
     try { cuerpo = await redactarSeguimiento(env, l, hist, (l.seguimientos + 1) as 1 | 2); }
     catch (e: any) {
       if (!falloIA(e)) throw e;
       await avisarFalloIA(env, e).catch(() => null);
       return { preparados, perdidos, parado: String(e?.message || e).slice(0, 200) };
     }
+    if (!cuerpo) { descartados++; if (descartados >= 2) break; continue; }
     const m = await nuevoMensaje(env, { lead_id: l.id, canal: "email", direccion: "saliente", tipo: `seguimiento${l.seguimientos + 1}`, cuerpo, estado: "borrador" });
     if (motivoNoAuto(l, m)) await enviarTarjeta(env, l, m, site(ctx));   // el resto sale solo, sin pedir nada
     preparados++;
   }
-  return { preparados, perdidos };
+  return { preparados, perdidos, descartados };
 }
 
 // ---------------------------------------------------------------------

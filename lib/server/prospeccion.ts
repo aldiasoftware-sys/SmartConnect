@@ -396,12 +396,28 @@ ${n === 1
   : `Seguimiento 2 y último: 25-40 palabras. Entendemos que ahora no es prioridad; si en algún momento os viene bien que os contemos cómo lo hicimos en F&T, aquí estamos. Termina con: «¿Lo dejamos para más adelante?».`}
 Firma: «Un saludo,\\nGuille\\nALDIA Project · aldiaproject.es». Mantén la línea de baja del primer email al final.`;
 
-export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2) {
+export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2): Promise<string | null> {
   const system = esTurismo(lead.sector) ? `${SOBRE_ALDIA}\n\n${SEGUIMIENTO_TURISMO(n)}` : `${SOBRE_ALDIA}\n\n${estilo(lead.sector)}\n\nAhora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). ${n === 1
     ? `Seguimiento 1: 50-80 palabras. Aporta algo nuevo y potente: ${esTurismo(lead.sector) ? "una cifra del caso Fun & Tickets que no saliera en el primero" : "otra pieza concreta que montaríamos en su negocio (sin casos de otros sectores ni cifras)"}, y qué automatizaríamos primero en su caso y qué ganarían. Sin reprochar que no han contestado. Sin el bloque de 3 líneas. Personalizado a ESTA empresa: nada que sirva igual para otra.`
     : "Seguimiento 2 y último: 30-45 palabras. Cierre amable: dejamos de escribir, la puerta queda abierta, y la pregunta «¿lo dejamos para más adelante?»."} Firma igual y mantén la línea de baja. En los seguimientos NO propongas llamada ni pongas el enlace de la auditoría: aporta una idea y pregunta si les encaja.`;
-  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\nGancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}${lead.auditoria?.radar?.tipo === "quejas" ? "\nNUNCA menciones quejas, reseñas negativas ni cancelaciones, ni insinúes que tienen un problema." : ""}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
-  return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
+  const user = `Empresa: ${lead.empresa} (${lead.tipo || lead.sector}, ${lead.ciudad})\n${esTurismo(lead.sector) ? "" : `Gancho: ${lead.gancho}\nSeñales: ${lead.senales.map((s) => s.senal).join("; ")}`}${lead.auditoria?.radar?.tipo === "quejas" ? "\nNUNCA menciones quejas, reseñas negativas ni cancelaciones, ni insinúes que tienen un problema." : ""}\n\nHilo hasta ahora:\n${historial.filter((m) => m.estado === "enviado" || m.estado === "recibido").map((m) => `[${m.direccion}] ${m.cuerpo}`).join("\n---\n")}`;
+  if (!esTurismo(lead.sector)) return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
+  let aviso = "";
+  for (let i = 0; i < 2; i++) {
+    const { cuerpo } = await parse(env, SeguimientoSchema, system, user + aviso, "low");
+    const mal = malSeguimiento(cuerpo);
+    if (!mal) return cuerpo;
+    aviso = `\n\nTu versión anterior no vale porque ${mal}. Escríbela de nuevo sin eso.`;
+  }
+  return null;   // no se guarda: se vuelve a intentar en otra pasada
+}
+/** Lo que un seguimiento a turismo nunca puede llevar (los textos salen sin que nadie los lea). */
+export function malSeguimiento(c: string): string | null {
+  if (/(^|[^\p{L}])(conté|creo|pienso|escribí|quería|quiero|me gustaría|soy|he visto)(?!\p{L})/iu.test(c)) return "habla en primera persona del singular (tiene que ser plural de empresa)";
+  if (/llamada|reuni[oó]n|videollamada|\d+ minutos/i.test(c)) return "propone una llamada o alude a llamadas";
+  if (NOMBRA_QUEJA.test(c) || /mala experiencia|sin respuesta|[123]\s?★|problema/i.test(c)) return "alude a quejas o problemas de sus clientes";
+  if (!LINEA_BAJA.test(c)) return "le falta la línea de baja";
+  return null;
 }
 
 export const RespuestaSchema = z.object({
