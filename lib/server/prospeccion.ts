@@ -390,7 +390,7 @@ ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}${a.empleo ? `\n\nSU PÁGINA 
 }
 
 const SeguimientoSchema = z.object({ cuerpo: z.string() });
-const SEGUIMIENTO_TURISMO = (n: 1 | 2) => `Ahora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). Mismo tono que el primero: profesional, sereno, sin vender y sin lenguaje comercial. Sin reprochar que no han contestado. Sin enlaces.
+const SEGUIMIENTO_TURISMO = (n: 1 | 2) => `Ahora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). Mismo tono que el primero: profesional, sereno, sin vender y sin lenguaje comercial. Sin reprochar que no han contestado. Sin enlaces. Siempre en plural de empresa («no os contamos», «creemos»), nunca en primera persona del singular. No propongas llamada ni reunión.
 ${n === 1
   ? `Seguimiento 1: 40-70 palabras. Aporta UN dato nuevo y útil del caso Fun & Tickets que no saliera en el primero y que encaje con su operativa (p. ej. las reseñas de todas las plataformas en un solo panel; unas 150 reservas al día que entran solas con un 99,96 % sin errores; unas 5 horas al día de trabajo manual menos). Después repite la pregunta del primer email, más fácil todavía: que se conteste con una palabra o una línea.`
   : `Seguimiento 2 y último: 25-40 palabras. Entendemos que ahora no es prioridad; si en algún momento os viene bien que os contemos cómo lo hicimos en F&T, aquí estamos. Termina con: «¿Lo dejamos para más adelante?».`}
