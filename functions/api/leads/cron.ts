@@ -235,13 +235,13 @@ async function redactar(ctx: Ctx) {
   const [ap, tope, escritos] = await Promise.all([leerAprendizaje(env), topeDia(env), db<{ id: string }[]>(env, "leads?sector=eq.turismo&etapa=in.(cualificado,pendiente)&ultimo_envio=is.null&auditoria->calidad=not.is.null&select=id&limit=500")]);
   if (escritos.length >= tope * 2) return { hecho: `${escritos.length} emails a medida listos, para ${Math.floor(escritos.length / tope)} días` };   // no más: así cada uno sale con lo último aprendido
   const faltan = await db<{ id: string; nota: number; radar: Radar | null; n: string | null }[]>(env, "leads?sector=eq.turismo&etapa=in.(cualificado,pendiente)&ultimo_envio=is.null&email=not.is.null&web=not.is.null&auditoria->calidad=is.null&select=id,nota,radar:auditoria->radar,n:auditoria->>intentos_email&limit=300");
-  const id = faltan.filter((l) => Number(l.n || 0) < 3).sort((a, b) => Number(a.n || 0) - Number(b.n || 0) || puntos(b.radar) - puntos(a.radar) || b.nota - a.nota)[0]?.id;
+  const id = faltan.filter((l) => Number(l.n || 0) < 2).sort((a, b) => Number(a.n || 0) - Number(b.n || 0) || puntos(b.radar) - puntos(a.radar) || b.nota - a.nota)[0]?.id;
   if (!id) return { hecho: "Todos los emails escritos" };
   const lead = (await db<Lead[]>(env, `leads?id=eq.${id}&select=*`))[0];
   const previa = (lead.auditoria || {}) as NonNullable<Lead["auditoria"]>, n = Number(previa.intentos_email || 0) + 1;
   await patchLead(env, id, { auditoria: { ...previa, intentos_email: n } });   // antes de empezar: si algo lo tumba, no se atasca aquí
   const noVale = async (fallo: string, ficha?: Ficha | null) => {
-    const ultimo = n >= 3;
+    const ultimo = n >= 2;   // dos intentos: el tercero casi nunca sale y cuesta lo mismo
     await patchLead(env, id, { auditoria: { ...previa, intentos_email: n, ...(ficha ? { ficha } : {}) }, ...(ultimo ? { etapa: "descartado", motivo: `Sin material para un email a la altura: ${fallo}`, proxima_accion: null } : {}) });
     if (ultimo) await db(env, `lead_mensajes?lead_id=eq.${id}&estado=eq.borrador`, { method: "PATCH", body: { estado: "descartado", error: "No llegó a la calidad mínima" } });
     return { empresa: lead.empresa, fallo };
