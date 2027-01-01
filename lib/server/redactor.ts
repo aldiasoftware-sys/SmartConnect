@@ -146,7 +146,7 @@ function formulas(previos: { cuerpo: string }[]): string {
   return l.length ? `\n\nFÓRMULAS YA USADAS CON OTRAS EMPRESAS (inicio / idea / cierre). Busca otras:\n${l.map((x) => `- ${x}`).join("\n")}` : "";
 }
 
-export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: string): Promise<{ asunto: string; cuerpo: string; calidad: Calidad } | { fallo: string }> {
+export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: string): Promise<{ asunto: string; cuerpo: string; calidad: Calidad } | { fallo: string; intento?: unknown }> {
   const previos = await db<{ cuerpo: string }[]>(env, `lead_mensajes?tipo=eq.primero&canal=eq.email&estado=in.(enviado,borrador)&lead_id=neq.${lead.id}&created_at=gte.2026-12-17&order=created_at.desc&limit=60&select=cuerpo`);
   const usadas = previos.flatMap((p) => frases(p.cuerpo)).map((f) => new Set(plano(f).split(" ")));
   const hechos = ficha.hechos.map((h) => `- [${h.tema}] ${h.dato} («${h.cita}»)`).join("\n");
@@ -174,6 +174,6 @@ export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: 
   }
   if (!mejor) return { fallo: "no se ha podido escribir" };
   const { e, j, nota } = mejor;
-  if (!mejor.pasa) return { fallo: mejor.mal || `se quedó en ${nota} sobre 10: ${(j.sin_prueba[0] || j.opinion).slice(0, 200)}` };
+  if (!mejor.pasa) return { fallo: mejor.mal || `se quedó en ${nota} sobre 10: ${(j.sin_prueba[0] || j.opinion).slice(0, 200)}`, intento: { ...e, nota, juicio: j, rep: mejor.rep, mal: mejor.mal } };
   return { asunto: e.asunto.trim(), cuerpo: e.cuerpo.trim(), calidad: { nota, personal: j.personal, valor: j.valor, respuesta: j.respuesta, natural: j.natural, opinion: j.opinion.slice(0, 300), at: new Date().toISOString() } };
 }

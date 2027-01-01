@@ -1,5 +1,6 @@
 const TAREA = {
-  "*/20 * * * *": ["buscar", "seguimientos", "redactar"],
+  // PARADO 28-12-2026 por gasto de Claude (36 $ el 26-12 y 30 $ el 27-12). Para reanudar: ["buscar", "seguimientos", "redactar"]
+  "*/20 * * * *": [],
   "30 7 * * *": ["repartir", "diario"],
   "*/10 6-21 * * *": ["respuestas", "enviar"],   // el plan gratis solo da 5 relojes: el envío automático va con este
   "0 8,15 * * *": "aprender",
