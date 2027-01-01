@@ -17,7 +17,7 @@
 import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
-  MODEL_ESCRIBIR, gastoDeHoy, getLead, historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
+  gastoDeHoy, getLead, historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
   SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, topeDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, EN_REDACCION, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
@@ -223,7 +223,7 @@ async function probarRedactor(ctx: Ctx) {
   let vs = null;
   if (viejo && nuevo) {
     const par = [{ asunto: viejo.asunto || "", cuerpo: viejo.cuerpo }, { asunto: nuevo.asunto, cuerpo: nuevo.cuerpo }], alReves = Math.random() < 0.5;
-    const j = await juzgarEmails(env, lead, ficha, alReves ? par.reverse() : par, MODEL_ESCRIBIR);
+    const j = await juzgarEmails(env, lead, ficha, alReves ? par.reverse() : par);
     vs = alReves ? { viejo: j[1], nuevo: j[0] } : { viejo: j[0], nuevo: j[1] };
   }
   return { empresa: lead.empresa, ...r, vs, gasto: env.GASTO };

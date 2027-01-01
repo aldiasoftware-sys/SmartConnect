@@ -5,7 +5,7 @@
 //   3. escribir     dos versiones distintas; parten de ELLOS y llevan a SU operativa algo que YA hacemos en Fun & Tickets
 //   4. juzgar       otra llamada, en la piel del gerente que lo recibe: compara las dos, notas, frases genéricas y datos sin prueba
 // La mejor se pule con esas críticas (hasta 2 veces). Si aun así no llega, no se guarda. Sin nota de calidad, un email no sale solo.
-// Coste (01-01-2027): escribe Opus; lee y juzga Sonnet, y las dos versiones se juzgan en UNA llamada.
+// Coste (01-01-2027): escribe y juzga Opus (Sonnet de juez ponía casi la misma nota a todo); Sonnet lee las webs. Las dos versiones se juzgan en UNA llamada.
 // =====================================================================
 import { z } from "zod";
 import { db } from "./nl";
@@ -41,8 +41,8 @@ const JuicioSchema = z.object({
 });
 type Juicio = z.infer<typeof JuicioSchema>;
 const JuiciosSchema = z.object({ juicios: z.array(JuicioSchema).describe("Uno por email, en el mismo orden en que te los enseñan") });
-/** Por debajo de esto no sale. Calibrado el 01-01-2027: con este juez, los 14 emails de diciembre que medimos sacan 6,6 de media y solo 2 llegan a 6,9. */
-const NOTA_EMAIL = 6.9;
+/** Por debajo de esto no sale. Calibrado el 01-01-2027 comparando a ciegas 5 emails de diciembre (7,2 de media con este juez) con los nuevos. */
+const NOTA_EMAIL = 7.5;
 const EmailSchema = z.object({ asunto: z.string(), cuerpo: z.string() });
 type Email = z.infer<typeof EmailSchema>;
 const VersionesSchema = z.object({ versiones: z.array(EmailSchema).describe("Exactamente 2, sobre ideas distintas y con estructura distinta") });
@@ -155,8 +155,8 @@ function datosDe(lead: Lead, ficha: Ficha): string {
 }
 const media = (j: Juicio) => Math.round((j.personal * 0.3 + j.valor * 0.3 + j.respuesta * 0.25 + j.natural * 0.15) * 10) / 10;
 /** El gerente compara los emails en una sola llamada. */
-export async function juzgarEmails(env: Env, lead: Lead, ficha: Ficha, es: Email[], model = MODEL_LEER): Promise<(Juicio & { nota: number })[]> {
-  const r = await parse(env, JuiciosSchema, JUEZ, `TU EMPRESA Y LOS HECHOS COMPROBADOS\n${datosDe(lead, ficha)}\n\n${es.map((e, i) => `=== EMAIL ${i + 1} ===\nAsunto: ${e.asunto}\n\n${e.cuerpo}`).join("\n\n")}`, "low", model);
+export async function juzgarEmails(env: Env, lead: Lead, ficha: Ficha, es: Email[]): Promise<(Juicio & { nota: number })[]> {
+  const r = await parse(env, JuiciosSchema, JUEZ, `TU EMPRESA Y LOS HECHOS COMPROBADOS\n${datosDe(lead, ficha)}\n\n${es.map((e, i) => `=== EMAIL ${i + 1} ===\nAsunto: ${e.asunto}\n\n${e.cuerpo}`).join("\n\n")}`, "low", MODEL_ESCRIBIR);
   return r.juicios.map((j) => ({ ...j, nota: media(j) }));
 }
 
@@ -174,13 +174,13 @@ export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: 
   const valorar = (e: Email, j: Juicio) => {
     const mal = malPrimero(e.cuerpo, e.asunto), rep = repetidas(e.cuerpo, usadas);
     const nota = media(j);
-    const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && j.personal >= 7.5 && Math.min(j.valor, j.natural) >= 6.5 && j.respuesta >= 6;
+    const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && Math.min(j.personal, j.valor, j.respuesta, j.natural) >= 7;
     return { e, mal, rep, j, nota, pasa, orden: nota - (mal ? 1 : 0) - j.sin_prueba.length * 0.5 - rep.length * 0.5 };
   };
   const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 2 versiones sobre ideas distintas, de las que ya hacemos en Fun & Tickets, y con estructura distinta (no empieces ni cierres igual las dos).`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 2);
   const juicios = await juzgarEmails(env, lead, ficha, versiones);
   let mejor = versiones.flatMap((e, i) => (juicios[i] ? [valorar(e, juicios[i])] : [])).sort((a, b) => Number(b.pasa) - Number(a.pasa) || b.orden - a.orden)[0];
-  for (let i = 0; i < 2 && mejor && !(mejor.pasa && (i > 0 || mejor.nota >= 7.5)) && !(i > 0 && mejor.nota < 6.6); i++) {   // se pule una vez, salvo que ya sea un 7,5; la segunda, solo si está cerca
+  for (let i = 0; i < 2 && mejor && !mejor.pasa && !(i > 0 && mejor.nota < 7); i++) {   // se pule si no llega; la segunda vez, solo si está cerca
     const { mal, rep, j, e } = mejor;
     const criticas = [mal && `- ${mal}`, ...rep.map((r) => `- Esta frase ya la hemos usado con otra empresa: «${r}»`), ...j.sin_prueba.map((x) => `- Sin prueba: ${x}`), ...j.genericas.map((x) => `- Genérica: ${x}`), `- El gerente dice: ${j.opinion}`].filter(Boolean).join("\n");
     const e2 = await parse(env, EmailSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nESTA ES TU MEJOR VERSIÓN HASTA AHORA:\nAsunto: ${e.asunto}\n${e.cuerpo}\n\nLO QUE FALLA:\n${criticas}\n\nCorrige eso y conserva lo que funciona. Si la crítica pide algo que no sabemos o que rompe las reglas, mandan las reglas.`, "low", MODEL_ESCRIBIR);

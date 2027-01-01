@@ -36,7 +36,7 @@ export type Ctx = { request: Request; env: Env };
 export type Gasto = { tarea: string; dia: string; previo: number; usd: number; llamadas: number };
 
 export const MODEL = "claude-opus-5-5";
-// 01-01-2027: escribir, con el mejor; leer webs, puntuar empresas y juzgar, con el barato (mitad de precio)
+// 01-01-2027: escribir y juzgar, con el mejor; leer webs y puntuar empresas, con el barato (mitad de precio)
 export const MODEL_ESCRIBIR = "claude-opus-5-6";
 export const MODEL_LEER = "claude-sonnet-5-6";
 /** $ por millón de tokens: entrada, salida, lectura de caché (escribir caché = entrada × 1,25). */
