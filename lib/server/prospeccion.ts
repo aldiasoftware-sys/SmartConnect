@@ -417,7 +417,8 @@ const SeguimientoSchema = z.object({ cuerpo: z.string() });
 const SEGUIMIENTO_TURISMO = (n: 1 | 2) => `Ahora escribes un SEGUIMIENTO en el mismo hilo (sin asunto, va como respuesta). Mismo tono que el primero: profesional, sereno, sin vender y sin lenguaje comercial. Sin reprochar que no han contestado. Sin enlaces. Siempre en plural de empresa («no os contamos», «creemos»), nunca en primera persona del singular. No propongas llamada ni reunión.
 ${n === 1
   ? `Seguimiento 1: 40-70 palabras. Aporta UNA idea nueva y concreta para SU operativa que no saliera en el primero, nombrando un tour, horario, canal o condición suya (de los hechos), y contada como algo que podrían ver funcionando. Si encaja, media frase de que así trabaja ya Fun & Tickets, sin repetir cifras del primero. Cómo trabajan por dentro no lo sabemos: en condicional. Después, una pregunta todavía más fácil que la del primero: que se conteste con una palabra o una línea. Nada que sirva igual para otra empresa.`
-  : `Seguimiento 2 y último: 25-40 palabras. Entendemos que ahora no es prioridad; si en algún momento os viene bien que os contemos cómo lo hicimos en F&T, aquí estamos. Termina con: «¿Lo dejamos para más adelante?».`}
+  : `Seguimiento 2 y último: 35-60 palabras. Les dejamos UNA sola cosa útil y muy suya, de una frase, que se entienda sin haber leído los anteriores: un momento concreto de su operativa (un tour, una hora, un canal, un idioma, de los hechos) y qué dejaría de hacerse a mano ahí. Que sea distinta de lo ya contado en el hilo. Después, con naturalidad, que no escribimos más sobre esto y que con una palabra suya se lo contamos cuando les venga bien. Prohibido «entendemos que ahora no es prioridad», «aquí estamos», «¿lo dejamos para más adelante?» y cualquier frase que valga igual para otra empresa.`}
+Solo se propone lo que ya funciona en Fun & Tickets: juntar solas las reservas de varios canales, asignar los guías en una app y que cada uno vea sus servicios en el móvil, cuadrar liquidaciones y cobros, o ver todas las reseñas en un panel. Frases completas, que se entiendan a la primera; nada de plantillas, archivos ni ejemplos prometidos.
 Firma: «Un saludo,\\nGuille\\nALDIA Project · aldiaproject.es». Mantén la línea de baja del primer email al final.`;
 
 export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensaje[], n: 1 | 2): Promise<string | null> {
@@ -460,6 +461,7 @@ export function malSeguimiento(c: string): string | null {
   if (/(^|[^\p{L}])(conté|creo|pienso|escribí|quería|quiero|me gustaría|soy|he visto)(?!\p{L})/iu.test(c)) return "habla en primera persona del singular (tiene que ser plural de empresa)";
   if (/llamada|reuni[oó]n|videollamada|\d+ minutos/i.test(c)) return "propone una llamada o alude a llamadas";
   if (NOMBRA_QUEJA.test(c) || /mala experiencia|sin respuesta|[123]\s?★|problema/i.test(c)) return "alude a quejas o problemas de sus clientes";
+  if (/no es (una )?prioridad|aquí estamos|dejamos para más adelante/i.test(c)) return "usa frases de plantilla que valen para cualquiera";
   if (!LINEA_BAJA.test(c)) return "le falta la línea de baja";
   return null;
 }

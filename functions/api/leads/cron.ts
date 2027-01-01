@@ -31,8 +31,8 @@ import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
 const MAX_EVALUADAS_DIA = 20;   // tope de gasto en IA al día
 const DIAS_RESERVA = 3;          // con emails preparados para estos días, no hace falta evaluar más
-const CON_TOPE = ["buscar", "redactar", "seguimientos", "aprender"];
-const MARGEN_GASTO = 0.3;      // lo que puede costar una pasada entera: así no se pasa del tope
+/** Cuánto hay que dejar libre del tope del día ($) para que empiece cada tarea. Escribir para antes, y así quedan seguimientos y aprendizaje. */
+const RESERVA_GASTO: Record<string, number> = { redactar: 0.55, buscar: 0.5, seguimientos: 0.3, aprender: 0.2 };
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
 const site = (ctx: Ctx) => new URL(ctx.request.url).origin;
 
@@ -46,7 +46,7 @@ export async function onRequestPost(ctx: Ctx) {
   const conGasto: Ctx = { request, env: { ...env, GASTO: { tarea, dia, previo: gasto[tarea] || 0, usd: 0, llamadas: 0 } } };
   const tope = Number(env.LEADS_GASTO_DIA) || 2;
   // Las respuestas a clientes y las reservas nunca se paran por el tope
-  const r = CON_TOPE.includes(tarea) && total > tope - MARGEN_GASTO
+  const r = tarea in RESERVA_GASTO && total > tope - RESERVA_GASTO[tarea]
     ? json({ ok: true, hecho: `Tope de gasto del día: ${total.toFixed(2)} $ de ${tope} $`, preparados: 0 })
     : await ejecutar(conGasto, tarea);
   if (new URL(request.url).searchParams.get("prueba") === "1") return r;
