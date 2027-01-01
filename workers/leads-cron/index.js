@@ -1,6 +1,5 @@
 const TAREA = {
-  // PARADO 28-12-2026 por gasto de Claude (36 $ el 26-12 y 30 $ el 27-12). Para reanudar: ["buscar", "seguimientos", "redactar"]
-  "*/20 * * * *": [],
+  "*/20 * * * *": ["buscar", "seguimientos", "redactar"],   // el tope de gasto diario lo lleva cron.ts (LEADS_GASTO_DIA)
   "30 7 * * *": ["repartir", "diario"],
   "*/10 6-21 * * *": ["respuestas", "enviar"],   // el plan gratis solo da 5 relojes: el envío automático va con este
   "0 8,15 * * *": "aprender",
