@@ -41,8 +41,8 @@ const JuicioSchema = z.object({
 });
 type Juicio = z.infer<typeof JuicioSchema>;
 const JuiciosSchema = z.object({ juicios: z.array(JuicioSchema).describe("Uno por email, en el mismo orden en que te los enseñan") });
-/** Por debajo de esto no sale. */
-const NOTA_EMAIL = 7;
+/** Por debajo de esto no sale. Calibrado el 01-01-2027: con este juez, los 14 emails de diciembre que medimos sacan 6,6 de media y solo 2 llegan a 6,9. */
+const NOTA_EMAIL = 6.9;
 const EmailSchema = z.object({ asunto: z.string(), cuerpo: z.string() });
 type Email = z.infer<typeof EmailSchema>;
 const VersionesSchema = z.object({ versiones: z.array(EmailSchema).describe("Exactamente 3, cada una sobre un momento distinto de su día a día") });
@@ -61,10 +61,11 @@ const REDACTOR = `Escribes el primer email de ALDIA a un operador de turismo de 
 CÓMO ES UN BUEN EMAIL
 1. Empieza por ELLOS: una observación concreta y OPERATIVA, de las que solo ve quien se ha leído su web entera. Uno o dos datos suyos, no cuatro, y qué supone eso en su día a día (como suposición razonable, no como certeza). Nunca un elogio, ni «hemos visto vuestra web», ni quiénes somos.
 2. Les ENSEÑA el valor en su terreno: una idea sencilla contada como una escena, con su tour, su hora, su canal. Qué entraría, qué pasaría solo y qué vería la oficina o el guía. En condicional. Es lo más importante del email: que se lo imaginen funcionando.
-   La idea tiene que ser GORDA: quitar un trabajo que alguien repite todos los días, o hacer que entre o se cobre más. Un aviso suelto o un detalle curioso no vale, aunque sea muy suyo. Y di qué ganan con palabras de la calle: qué deja de hacer quién, qué contestación sale antes, qué queda cobrado o cuadrado.
+   La idea tiene que ser GORDA: quitar un trabajo que alguien repite todos los días, o hacer que entre o se cobre más. Un aviso suelto o un detalle curioso no vale, aunque sea muy suyo. Y di qué ganan con palabras de la calle: qué deja de hacer quién, qué contestación sale antes, qué queda cobrado o cuadrado. Si al acabar el párrafo el gerente no sabe decir qué se ahorra, está mal escrito.
+   Cada frase se entiende a la primera lectura, sin releer: nada de jerga nuestra ni frases que intentan decir tres cosas.
 3. Una frase de credibilidad: qué parte de eso ya la tenemos funcionando en Fun & Tickets, un operador de tours de Madrid, con UNA cifra, la que mejor mida ESA mejora (si va de tiempo, unas 5 horas al día menos de trabajo manual; si va de guías y cobros, cuadrado al céntimo; si va de volumen, unas 150 reservas al día). Tiene que conectar con la idea.
-4. UNA pregunta sobre esa misma escena que solo ellos sepan y se conteste con una palabra, sin buscar nada: quién lo mira, cuándo se cierra, dónde acaba apuntado. Si ayuda, con dos opciones. No preguntes cantidades ni lo que ya dice su web.
-5. Lo que ganan por contestar: les respondemos por aquí con un par de ideas más para algo concreto suyo. Una frase corta. Sin pedir llamada ni reunión.
+4. UNA pregunta sobre esa misma escena que solo ellos sepan y se conteste con una palabra, sin buscar nada: quién lo mira, cuándo se cierra, dónde acaba apuntado. Si ayuda, con dos opciones. Que la respuesta le importe también a él: cuánto rato se va en eso (minutos o media mañana), qué pasa cuando coinciden dos cosas, quién se queda haciéndolo. No sirve una curiosidad de organigrama («¿lo lleva Ana o Luis?») ni lo que ya dice su web.
+5. Lo que ganan por contestar: UNA cosa concreta que les mandaríamos por aquí y que les serviría aunque no trabajen con nosotros (cómo montaríamos esa lista, qué mirar en su motor de reservas, cómo cuadrar ese cobro). Nada de «un par de ideas más». Una frase corta. Sin pedir llamada ni reunión.
 Cuerpo de 95-130 palabras CONTADAS (sin vídeo, firma ni baja): si te pasas, quita detalles, no conectores. Párrafos de 1-3 frases. Una sola idea por email. El ejemplo de abajo enseña el nivel, no un molde: cambia el orden de las frases, la forma de presentar la idea y el cierre según la empresa. Si te pasamos fórmulas ya usadas con otros, no las repitas ni cambiando dos palabras.
 
 TONO: como un colega del sector que escribe bien. Frases completas y enlazadas, con sus «y», «así», «porque»; nada telegráfico ni datos apelotonados. Sobrio, español de España, de vosotros, plural de empresa («se nos ocurre»), nunca «yo». Prohibido: «solución», «optimizar», «potenciar», «digital», «siguiente nivel», «oportunidad», «sin compromiso», «nos encanta», «enhorabuena», «con franqueza», «se parece mucho a», exclamaciones, emojis, negritas, listas y rayas largas.
@@ -82,9 +83,9 @@ Se nos ocurre algo sencillo: que a las 20:00 la lista se cierre sola con lo que 
 
 La parte de juntar las reservas de varias plataformas ya la tenemos funcionando en Fun & Tickets, un operador de tours de Madrid: entran solas unas 150 al día.
 
-¿Quién mira hoy si la ruta sale, la oficina o el propio monitor?
+¿Hoy eso se resuelve en cinco minutos o toca ir llamando a la gente?
 
-Si nos lo contáis, os respondemos con un par de ideas más para la temporada.
+Con eso os escribimos cómo montaríamos ese cierre de las 20:00 con lo que ya usáis.
 
 FORMATO DEL CUERPO, en este orden y con línea en blanco entre bloques:
 «Hola, {nombre}:» si hay responsable, si no «Hola, equipo de {nombre corto de la empresa, sin eslogan}:»
@@ -166,7 +167,7 @@ export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: 
   const valorar = (e: Email, j: Juicio) => {
     const mal = malPrimero(e.cuerpo, e.asunto), rep = repetidas(e.cuerpo, usadas);
     const nota = media(j);
-    const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && Math.min(j.personal, j.valor, j.natural) >= 7 && j.respuesta >= 6;
+    const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && j.personal >= 7.5 && Math.min(j.valor, j.natural) >= 6.5 && j.respuesta >= 6;
     return { e, mal, rep, j, nota, pasa, orden: nota - (mal ? 1 : 0) - j.sin_prueba.length * 0.5 - rep.length * 0.5 };
   };
   const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 3 versiones, cada una sobre una idea distinta de las de más impacto.`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 3);
