@@ -27,11 +27,20 @@ export type Env = NlEnv & {
   LEADS_LIMITE_DIA?: string;
   /** emails en frío que salen al día como mucho, contando los que aprueba Guille (por defecto 10) */
   LEADS_AUTO_DIA?: string;   // fija los emails al día y anula el ritmo automático
+  LEADS_GASTO_DIA?: string;  // tope en $ al día de buscar + redactar + seguimientos + aprender (2)
+  GASTO?: Gasto;
   LEADS_AUTO_MAX?: string;   // hasta dónde puede subir solo (25)
 };
 export type Ctx = { request: Request; env: Env };
+/** Gasto de la tarea en curso; lo crea cron.ts en cada petición y `parse` lo va sumando. */
+export type Gasto = { tarea: string; dia: string; previo: number; usd: number; llamadas: number };
 
 export const MODEL = "claude-opus-5-5";
+// 01-01-2027: escribir, con el mejor; leer webs, puntuar empresas y juzgar, con el barato (mitad de precio)
+export const MODEL_ESCRIBIR = "claude-opus-5-6";
+export const MODEL_LEER = "claude-sonnet-5-6";
+/** $ por millón de tokens: entrada, salida, lectura de caché (escribir caché = entrada × 1,25). */
+const PRECIO: Record<string, [number, number, number]> = { "claude-opus-5-6": [4, 20, 0.2], "claude-opus-5-5": [4, 20, 0.2], "claude-sonnet-5-6": [2, 10, 0.1] };
 export const NOTA_MINIMA = 70;
 export const AUDITORIA_URL = "https://aldiaproject.es/auditoria.html";
 /** Vídeo de la presentación de Fun & Tickets: el ejemplo de cliente (agencia de turismo) que va al final del primer email. */
@@ -348,14 +357,30 @@ export const EvaluacionSchema = z.object({
 });
 export type Evaluacion = z.infer<typeof EvaluacionSchema>;
 
-export async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, user: string, effort: "low" | "medium" | "high" = "medium"): Promise<z.infer<T>> {
+/** Suma lo que ha costado una llamada. Se guarda en cada una: si algo tumba la función a medias, lo gastado ya consta. */
+async function apuntarGasto(env: Env, model: string, u: any) {
+  const g = env.GASTO;
+  if (!g || !u) return;
+  const [e, s, c] = PRECIO[model] || PRECIO[MODEL];
+  g.usd += ((u.input_tokens || 0) * e + (u.cache_creation_input_tokens || 0) * e * 1.25 + (u.cache_read_input_tokens || 0) * c + (u.output_tokens || 0) * s) / 1e6;
+  g.llamadas++;
+  await db(env, "app_settings?on_conflict=key", { method: "POST", prefer: "resolution=merge-duplicates", body: { key: `leads_gasto_${g.tarea}`, value: { dia: g.dia, usd: Math.round((g.previo + g.usd) * 1e4) / 1e4 }, updated_at: new Date().toISOString() } });
+}
+/** Lo gastado hoy, por tarea (cada tarea escribe solo su fila, así no se pisan). */
+export async function gastoDeHoy(env: Env): Promise<Record<string, number>> {
+  const filas = await db<{ key: string; value: { dia: string; usd: number } }[]>(env, "app_settings?key=like.leads_gasto_*&select=key,value");
+  return Object.fromEntries(filas.filter((f) => f.value.dia === hoyMadrid()).map((f) => [f.key.replace("leads_gasto_", ""), f.value.usd]));
+}
+
+export async function parse<T extends z.ZodType>(env: Env, schema: T, system: string, user: string, effort: "low" | "medium" | "high" = "medium", model = MODEL): Promise<z.infer<T>> {
   const msg = await anthropic(env).beta.messages.parse({
-    model: MODEL, max_tokens: 16000,
+    model, max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
     output_config: { effort, format: betaZodOutputFormat(schema) },
     messages: [{ role: "user", content: user }],
   } as any);
+  await apuntarGasto(env, model, msg.usage);
   if (msg.stop_reason === "refusal") throw new Error("Claude no quiso responder a esta petición");
   if (!msg.parsed_output) throw new Error(`Respuesta de Claude sin formato (${msg.stop_reason})`);
   return msg.parsed_output as z.infer<T>;
@@ -384,7 +409,7 @@ ${resenas.length ? resenas.map((r) => `- ${r}`).join("\n") : "(sin reseñas de t
 
 TEXTO DE SU WEB:
 ${a.ok ? a.texto : `(no se pudo leer: ${a.error})`}${a.empleo ? `\n\nSU PÁGINA DE EMPLEO (${a.empleo.url}):\n${a.empleo.texto.slice(0, 3000)}` : ""}`;
-  const ev = await parse(env, EvaluacionSchema, system, user, "medium");
+  const ev = await parse(env, EvaluacionSchema, system, user, "medium", esTurismo(lead.sector) ? MODEL_LEER : MODEL);
   return ev.cuerpo ? { ...ev, cuerpo: conVideo(ev.cuerpo, lead.sector) } : ev;
 }
 
@@ -404,7 +429,7 @@ export async function redactarSeguimiento(env: Env, lead: Lead, historial: Mensa
   if (!esTurismo(lead.sector)) return (await parse(env, SeguimientoSchema, system, user, "low")).cuerpo;
   let aviso = "";
   for (let i = 0; i < 2; i++) {
-    const { cuerpo } = await parse(env, SeguimientoSchema, system, user + aviso, "low");
+    const { cuerpo } = await parse(env, SeguimientoSchema, system, user + aviso, "low", MODEL_ESCRIBIR);
     const mal = malSeguimiento(cuerpo);
     if (!mal) return cuerpo;
     aviso = `\n\nTu versión anterior no vale porque ${mal}. Escríbela de nuevo sin eso.`;
@@ -482,14 +507,38 @@ export async function gmail(env: Env, path: string, init: { method?: string; bod
 const b64url = (s: string) => { const bytes = new TextEncoder().encode(s); let bin = ""; bytes.forEach((b) => (bin += String.fromCharCode(b))); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
 const encWord = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64url(s).replace(/-/g, "+").replace(/_/g, "/")}?=`;
 
+const b64mime = (s: string) => (b64url(s).replace(/-/g, "+").replace(/_/g, "/") + "===").slice(0, Math.ceil(b64url(s).length / 4) * 4).replace(/(.{76})/g, "$1\r\n");
+
+// Pie con el logo (18-12-2026). Manda el que está puesto en Gmail › Ajustes › Firma; este solo se usa si Gmail no lo da.
+const FIRMA_RESERVA = `<table cellpadding="0" cellspacing="0" border="0" style="color:#111;border-collapse:collapse"><tr><td style="padding:4px 16px 4px 0;vertical-align:middle"><a href="https://aldiaproject.es"><img src="https://aldia-world.vercel.app/assets/logo-mark.png" width="60" alt="ALDIA" style="display:block;border:0;width:60px;height:auto"></a></td><td style="border-left:2px solid #5B8CFF;padding:2px 0 2px 16px;vertical-align:middle"><div style="font-size:16px;font-weight:bold;line-height:20px">Guillermo García López</div><div style="font-size:13px;color:#5B8CFF;font-weight:bold;line-height:18px">CEO · ALDIA</div><div style="font-size:12px;color:#555;line-height:18px;padding-top:6px">+34 676 07 28 48</div><div style="font-size:12px;color:#555;line-height:18px">aldiasoftware@gmail.com</div><div style="font-size:12px;line-height:18px"><a href="https://aldiaproject.es" style="color:#111;font-weight:bold;text-decoration:none">aldiaproject.es</a></div></td></tr></table>`;
+let firmaCache: { html: string; exp: number } | null = null;
+export async function firmaGmail(env: Env): Promise<string> {
+  if (firmaCache && firmaCache.exp > Date.now()) return firmaCache.html;
+  const r = await gmail(env, "settings/sendAs").catch(() => null);
+  const html = (r?.sendAs || []).find((s: any) => s.isDefault)?.signature;
+  if (!html) return FIRMA_RESERVA;
+  firmaCache = { html, exp: Date.now() + 36e5 };
+  return html;
+}
+/** El mismo texto en HTML: la firma escrita se cambia por el pie con el logo y la línea de baja queda debajo, en pequeño. */
+export function cuerpoHtml(texto: string, firma: string): string {
+  const parrafos = (t: string, estilo: string) => t.trim().split(/\n{2,}/).filter(Boolean)
+    .map((p) => `<p style="${estilo}">${escH(p).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`).replace(/\n/g, "<br>")}</p>`).join("");
+  const m = texto.match(/\n(?:Un saludo,?\s*\n+)?Guille\s*\n+ALDIA Project[^\n]*/);
+  const antes = m ? texto.slice(0, m.index) : texto, despues = m ? texto.slice(m.index! + m[0].length) : "";
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#111;max-width:600px">${parrafos(antes, "margin:0 0 14px")}<p style="margin:0 0 16px">Un saludo,</p>${firma.replace(/<td style="padding:4px 16px/, '<td width="76" style="width:76px;padding:4px 16px')}${despues.trim() ? parrafos(despues, "margin:16px 0 0;font-size:12px;color:#666") : ""}</div>`;
+}
+
 export async function enviarEmail(env: Env, o: { to: string; asunto: string; cuerpo: string; threadId?: string | null; inReplyTo?: string | null }) {
+  const limite = `aldia-${crypto.randomUUID()}`, html = cuerpoHtml(o.cuerpo, await firmaGmail(env));
   const from = `${encWord(env.LEADS_FROM_NAME || "Guille · ALDIA Project")} <me>`;
   const headers = [
-    `To: ${o.to}`, `Subject: ${encWord(o.asunto)}`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: 8bit",
+    `To: ${o.to}`, `Subject: ${encWord(o.asunto)}`, "MIME-Version: 1.0", `Content-Type: multipart/alternative; boundary="${limite}"`,
     ...(o.inReplyTo ? [`In-Reply-To: ${o.inReplyTo}`, `References: ${o.inReplyTo}`] : []),
   ];
   void from; // Gmail pone el remitente de la cuenta; el nombre visible se configura en Gmail › Ajustes › Cuentas
-  const raw = b64url(`${headers.join("\r\n")}\r\n\r\n${o.cuerpo}`);
+  const parte = (tipo: string, t: string) => `--${limite}\r\nContent-Type: ${tipo}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64mime(t)}\r\n`;
+  const raw = b64url(`${headers.join("\r\n")}\r\n\r\n${parte("text/plain", o.cuerpo)}${parte("text/html", html)}--${limite}--`);
   const sent = await gmail(env, "messages/send", { method: "POST", body: { raw, ...(o.threadId ? { threadId: o.threadId } : {}) } });
   return { id: sent.id as string, threadId: sent.threadId as string };
 }

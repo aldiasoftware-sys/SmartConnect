@@ -17,7 +17,7 @@
 import { json } from "../../../lib/server/nl";
 import {
   Ctx, Lead, Mensaje, NOTA_MINIMA, analizarRespuesta, yaContactado, auditarWeb, buscarPlaces, descarteRapido, dominioDe, enviarTarjeta, evaluar,
-  historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
+  gastoDeHoy, getLead, historial, nuevoMensaje, patchLead, redactarSeguimiento, respuestasNuevas, tg, chats,
   SECTORES_ACTIVOS, REBOTES_FRENO, ajusteAuto, aprobarYEnviar, avisarFalloIA, falloIA, topeDia, guardarAjusteAuto, hoyMadrid, motivoNoAuto, EN_REDACCION, rebotes, recibeCorreo, minutosDeEnvio, tocaEnviar,
 } from "../../../lib/server/prospeccion";
 import { db } from "../../../lib/server/nl";
@@ -29,8 +29,10 @@ import { type Ficha, hacerFicha, redactarPrimero } from "../../../lib/server/red
 import { colaDeEnvio } from "../../../lib/server/enVivo";
 import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
-const MAX_EVALUADAS_DIA = 60;   // tope de gasto en IA al día
-const DIAS_RESERVA = 5;          // con emails preparados para estos días, no hace falta evaluar más
+const MAX_EVALUADAS_DIA = 20;   // tope de gasto en IA al día
+const DIAS_RESERVA = 3;          // con emails preparados para estos días, no hace falta evaluar más
+const CON_TOPE = ["buscar", "redactar", "seguimientos", "aprender"];
+const MARGEN_GASTO = 0.3;      // lo que puede costar una pasada entera: así no se pasa del tope
 const LOTE = 3;                 // empresas evaluadas por pasada (cada una: 1-3 peticiones a su web + 1 a Claude)
 const site = (ctx: Ctx) => new URL(ctx.request.url).origin;
 
@@ -40,7 +42,14 @@ export async function onRequestPost(ctx: Ctx) {
   const { env, request } = ctx;
   if (!env.LEADS_SECRET || request.headers.get("x-leads-secret") !== env.LEADS_SECRET) return json({ ok: false, error: "No autorizado" }, 401);
   const tarea = new URL(request.url).searchParams.get("tarea") || "";
-  const r = await ejecutar(ctx, tarea);
+  const dia = hoyMadrid(), gasto = await gastoDeHoy(env), total = Object.values(gasto).reduce((a, b) => a + b, 0);
+  const conGasto: Ctx = { request, env: { ...env, GASTO: { tarea, dia, previo: gasto[tarea] || 0, usd: 0, llamadas: 0 } } };
+  const tope = Number(env.LEADS_GASTO_DIA) || 2;
+  // Las respuestas a clientes y las reservas nunca se paran por el tope
+  const r = CON_TOPE.includes(tarea) && total > tope - MARGEN_GASTO
+    ? json({ ok: true, hecho: `Tope de gasto del día: ${total.toFixed(2)} $ de ${tope} $`, preparados: 0 })
+    : await ejecutar(conGasto, tarea);
+  if (new URL(request.url).searchParams.get("prueba") === "1") return r;
   await latido(ctx, tarea, r.clone()).catch(() => null);
   return r;
 }
@@ -55,9 +64,9 @@ async function latido({ env }: Ctx, tarea: string, r: Response) {
     : tarea === "buscar" ? (j.evaluados?.length ? `Evaluadas: ${j.evaluados.map((e: any) => `${String(e.empresa).slice(0, 40)} (${e.nota})`).join(", ")}` : j.hecho || `${j.busqueda}: ${j.nuevos} nuevas`)
     : tarea === "radar" ? !j.leidas ? "Todas las webs al día (se releen cada 14 días)" : `${j.leidas} webs leídas · ${j.pistas?.length || 0} con señal · ${j.recuperadas?.length || 0} recuperadas`
     : tarea === "respuestas" ? (j.nuevas ? `${j.nuevas} respuestas nuevas` : "Correo revisado, sin respuestas nuevas")
-    : tarea === "seguimientos" ? `${j.preparados} seguimientos preparados`
+    : tarea === "seguimientos" ? j.hecho || `${j.preparados} seguimientos preparados`
     : tarea === "redactar" ? j.hecho || (j.nota ? `Email para ${j.empresa}: calidad ${j.nota} sobre 10` : `${j.empresa}: descartado el texto, ${j.fallo}`)
-    : tarea === "aprender" ? j.hecho ? "Ya ha aprendido hoy" : j.que?.length ? j.que.join(" · ") : `Sin cambios: ${j.total?.positivas} conversaciones de ${j.total?.enviados} emails`
+    : tarea === "aprender" ? j.hecho ? String(j.hecho) : j.que?.length ? j.que.join(" · ") : `Sin cambios: ${j.total?.positivas} conversaciones de ${j.total?.enviados} emails`
     : tarea === "bandeja" ? "Bandeja ordenada" : "Hecho";
   const at = new Date().toISOString(), ok = !!j.ok && !j.parado;
   if (ok && tarea === "aprender" && j.hecho) return;
@@ -69,6 +78,7 @@ async function ejecutar(ctx: Ctx, tarea: string) {
   const { env } = ctx;
   try {
     if (tarea === "buscar") return json({ ok: true, ...(await buscar(ctx)) });
+    if (tarea === "redactar" && new URL(ctx.request.url).searchParams.get("prueba") === "1") return json({ ok: true, ...(await probarRedactor(ctx)) });
     if (tarea === "redactar") return json({ ok: true, ...(await redactar(ctx)) });
     if (tarea === "aprender") return json({ ok: true, ...(await aprender(env, new URL(ctx.request.url).searchParams.get("forzar") === "1")) });
     if (tarea === "radar") return json({ ok: true, ...(await radar(ctx)) });
@@ -196,6 +206,17 @@ async function buscar(ctx: Ctx) {
 }
 
 // ---------------------------------------------------------------------
+/** ?tarea=redactar&prueba=1&id=<lead>[&ficha=nueva]: escribe el email y lo devuelve con su coste, sin guardar ni enviar nada. */
+async function probarRedactor(ctx: Ctx) {
+  const { env } = ctx, q = new URL(ctx.request.url).searchParams;
+  const lead = await getLead(env, q.get("id") || "");
+  if (!lead) return { fallo: "no existe ese lead" };
+  const ficha = (q.get("ficha") !== "nueva" && lead.auditoria?.ficha) || await hacerFicha(env, lead);
+  if (!ficha) return { empresa: lead.empresa, fallo: "su web no da datos suficientes", gasto: env.GASTO };
+  const r = await redactarPrimero(env, lead, ficha, guiaDe(await leerAprendizaje(env))?.texto || "");
+  return { empresa: lead.empresa, ...r, ficha, gasto: env.GASTO };
+}
+
 /** Escribe UN primer email a medida (lib/server/redactor.ts). Empieza por las que van a salir antes: con señal y mejor nota. */
 async function redactar(ctx: Ctx) {
   const { env } = ctx;
