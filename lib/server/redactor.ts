@@ -2,10 +2,10 @@
 // REDACTOR DE PRIMEROS EMAILS A TURISMO (26-12-2026, Guille: «lo más importante es la calidad»). Un email = cuatro pasos:
 //   1. leerAFondo   su web de verdad: tours, horarios, grupos, equipo, condiciones (hasta 6 páginas)
 //   2. ficha        hechos con cita literal; las citas que no aparecen tal cual en su web o reseñas se tiran
-//   3. escribir     tres versiones distintas; parten de ELLOS y enseñan cómo sería en SU operativa
-//   4. juzgar       otra llamada, en la piel del gerente que lo recibe: compara las tres, notas, frases genéricas y datos sin prueba
+//   3. escribir     dos versiones distintas; parten de ELLOS y llevan a SU operativa algo que YA hacemos en Fun & Tickets
+//   4. juzgar       otra llamada, en la piel del gerente que lo recibe: compara las dos, notas, frases genéricas y datos sin prueba
 // La mejor se pule con esas críticas (hasta 2 veces). Si aun así no llega, no se guarda. Sin nota de calidad, un email no sale solo.
-// Coste (01-01-2027): escribe Opus; lee y juzga Sonnet, y las tres versiones se juzgan en UNA llamada.
+// Coste (01-01-2027): escribe Opus; lee y juzga Sonnet, y las dos versiones se juzgan en UNA llamada.
 // =====================================================================
 import { z } from "zod";
 import { db } from "./nl";
@@ -23,7 +23,7 @@ export const FichaSchema = z.object({
     idea: z.string().describe("Concreta, para SU operativa, nombrando un tour, canal, horario o condición suya"),
     ganan: z.string().describe("Qué deja de hacer una persona, cada cuánto, o qué dinero se cobra antes o deja de perderse. En palabras, sin cifras inventadas"),
     impacto: z.number().describe("1-10 para el gerente: 9-10 = quita un trabajo de todos los días o mueve ventas y cobros; 5 = cómodo; 1-3 = un aviso o un detalle"),
-  })).describe("4 ideas distintas, de mayor a menor impacto. Piensa en lo gordo: juntar reservas de varios canales, cuadrante de guías, liquidaciones y cobros, privados y grupos que piden presupuesto, atender consultas a todas horas y en varios idiomas"),
+  })).describe("4 ideas distintas, de mayor a menor impacto. Piensa en lo gordo: juntar reservas de varios canales, cuadrante de guías, liquidaciones y cobros, privados y grupos que piden presupuesto, reseñas. Al menos 3 deben apoyarse en algo que ya funciona en Fun & Tickets: reservas de varios canales juntas, guías asignados y avisados en el móvil, liquidaciones y cobros cuadrados, reseñas en un panel"),
   responsable: z.string().nullable().describe("Nombre de pila del dueño, gerente o responsable SOLO si la web lo presenta como tal; null si no"),
   responsable_cita: z.string().nullable().describe("Trozo LITERAL de la web donde sale ese nombre con su cargo"),
 });
@@ -45,7 +45,7 @@ const JuiciosSchema = z.object({ juicios: z.array(JuicioSchema).describe("Uno po
 const NOTA_EMAIL = 6.9;
 const EmailSchema = z.object({ asunto: z.string(), cuerpo: z.string() });
 type Email = z.infer<typeof EmailSchema>;
-const VersionesSchema = z.object({ versiones: z.array(EmailSchema).describe("Exactamente 3, cada una sobre un momento distinto de su día a día") });
+const VersionesSchema = z.object({ versiones: z.array(EmailSchema).describe("Exactamente 2, sobre ideas distintas y con estructura distinta") });
 
 /** Lo único que se puede decir que ya funciona en Fun & Tickets. Lo demás va en condicional: «se podría». */
 const YA_HECHO = `LO QUE YA FUNCIONA EN FUN & TICKETS (operador de tours de Madrid) y se puede afirmar:
@@ -59,33 +59,40 @@ Nada más. Avisos de mínimos, horas de corte, mensajes a clientes, reglas de ca
 const REDACTOR = `Escribes el primer email de ALDIA a un operador de turismo de España que no nos conoce. Lo lee el gerente, en el móvil, entre dos cosas. Objetivo ÚNICO: que piense «este se ha mirado mi empresa y sabe de lo que habla» y conteste.
 
 CÓMO ES UN BUEN EMAIL
-1. Empieza por ELLOS: una observación concreta y OPERATIVA, de las que solo ve quien se ha leído su web entera. Uno o dos datos suyos, no cuatro, y qué supone eso en su día a día (como suposición razonable, no como certeza). Nunca un elogio, ni «hemos visto vuestra web», ni quiénes somos.
-2. Les ENSEÑA el valor en su terreno: una idea sencilla contada como una escena, con su tour, su hora, su canal. Qué entraría, qué pasaría solo y qué vería la oficina o el guía. En condicional. Es lo más importante del email: que se lo imaginen funcionando.
-   La idea tiene que ser GORDA: quitar un trabajo que alguien repite todos los días, o hacer que entre o se cobre más. Un aviso suelto o un detalle curioso no vale, aunque sea muy suyo. Y di qué ganan con palabras de la calle: qué deja de hacer quién, qué contestación sale antes, qué queda cobrado o cuadrado. Si al acabar el párrafo el gerente no sabe decir qué se ahorra, está mal escrito.
-   Cada frase se entiende a la primera lectura, sin releer: nada de jerga nuestra ni frases que intentan decir tres cosas.
-3. Una frase de credibilidad: qué parte de eso ya la tenemos funcionando en Fun & Tickets, un operador de tours de Madrid, con UNA cifra, la que mejor mida ESA mejora (si va de tiempo, unas 5 horas al día menos de trabajo manual; si va de guías y cobros, cuadrado al céntimo; si va de volumen, unas 150 reservas al día). Tiene que conectar con la idea.
-4. UNA pregunta sobre esa misma escena que solo ellos sepan y se conteste con una palabra, sin buscar nada: quién lo mira, cuándo se cierra, dónde acaba apuntado. Si ayuda, con dos opciones. Que la respuesta le importe también a él: cuánto rato se va en eso (minutos o media mañana), qué pasa cuando coinciden dos cosas, quién se queda haciéndolo. No sirve una curiosidad de organigrama («¿lo lleva Ana o Luis?») ni lo que ya dice su web.
-5. Lo que ganan por contestar: UNA cosa concreta que les mandaríamos por aquí y que les serviría aunque no trabajen con nosotros (cómo montaríamos esa lista, qué mirar en su motor de reservas, cómo cuadrar ese cobro). Nada de «un par de ideas más». Una frase corta. Sin pedir llamada ni reunión.
-Cuerpo de 95-130 palabras CONTADAS (sin vídeo, firma ni baja): si te pasas, quita detalles, no conectores. Párrafos de 1-3 frases. Una sola idea por email. El ejemplo de abajo enseña el nivel, no un molde: cambia el orden de las frases, la forma de presentar la idea y el cierre según la empresa. Si te pasamos fórmulas ya usadas con otros, no las repitas ni cambiando dos palabras.
+Tiene estos ingredientes, pero NO un orden ni unas fórmulas fijas: decide en cada caso qué va antes y qué se junta en la misma frase.
+- ELLOS primero: una observación concreta y OPERATIVA, de las que solo ve quien se ha leído su web entera. Uno o dos datos suyos, no cuatro. Nunca un elogio, ni «hemos visto vuestra web», ni quiénes somos. Si supones cómo trabajan por dentro, una sola vez en todo el email y dicho con naturalidad; a menudo sobra, porque la escena ya lo cuenta.
+- UNA idea que YA hacemos: elige entre juntar solas las reservas de varios canales, asignar los guías en una app y que cada uno vea sus servicios en el móvil, cuadrar liquidaciones y cobros, o ver todas las reseñas en un panel. Llévala a SU terreno con un caso concreto: su tour, su hora, su canal. Qué entra, qué pasa solo y qué se ahorra quién, en condicional. Nada de asistentes que contestan clientes ni otras cosas que no hemos hecho.
+- El ahorro, en palabras de la calle y sin dejarlo a la imaginación: qué copia, qué llamada, qué repaso o qué hoja de cálculo desaparece. Si al acabar el gerente no sabe decir qué se ahorra, está mal escrito.
+- La prueba: que eso mismo ya funciona en Fun & Tickets, un operador de tours de Madrid, con UNA cifra que mida ESA mejora. Tiene que ser la continuación natural de la idea, no un anuncio pegado en medio.
+- UNA pregunta que pueda contestar en diez segundos, sin mirar datos y sin contar intimidades de su negocio (ni cuánto venden ni cuántos presupuestos pierden). Sobre cómo hacen hoy ESA cosa, para que al leerla piense en el rato que se le va.
+- Opcional, solo si sale natural: qué recibe si contesta. Siempre algo que se pueda escribir en la propia respuesta (cómo montaríamos eso con lo que ya usan). Nunca plantillas, archivos, hojas, ejemplos ni documentos: no existen. Sin pedir llamada ni reunión. Si no aporta, termina en la pregunta.
+Cuerpo de 75-115 palabras CONTADAS (sin vídeo, firma ni baja). Párrafos de 1-3 frases. Cada frase se entiende a la primera lectura, sin releer. Si te pasamos fórmulas ya usadas con otros, no las repitas ni cambiando dos palabras.
 
 TONO: como un colega del sector que escribe bien. Frases completas y enlazadas, con sus «y», «así», «porque»; nada telegráfico ni datos apelotonados. Sobrio, español de España, de vosotros, plural de empresa («se nos ocurre»), nunca «yo». Prohibido: «solución», «optimizar», «potenciar», «digital», «siguiente nivel», «oportunidad», «sin compromiso», «nos encanta», «enhorabuena», «con franqueza», «se parece mucho a», exclamaciones, emojis, negritas, listas y rayas largas.
 
 VERDAD: sobre ellos, solo lo que está en los HECHOS. Cómo trabajan por dentro no lo sabemos: se supone o se pregunta. Nada de quejas, cancelaciones, fallos ni contradicciones de su web, ni insinuar que algo se les escapa o lo hacen mal. No generalices un dato suelto (una reseña a las 08:30 no significa que todo empiece a las 08:30). No les expliques sus propias normas: úsalas. Si buscan gente se puede decir, sin insinuar que así no contratarían. Como mucho un guía por su nombre.
 ${YA_HECHO}
 
-EJEMPLO DEL NIVEL Y LA VOZ (empresa inventada; no copies sus frases ni su idea):
+DOS EJEMPLOS DEL NIVEL Y LA VOZ (empresas inventadas; fíjate en lo distintos que son y no copies sus frases, su orden ni su idea):
 Asunto: la ruta de kayak de las 10:00
 Hola, equipo de Kayak Bahía:
 
-La ruta de las 10:00 necesita un mínimo de 6 personas y se puede reservar hasta la noche de antes. Imaginamos que saber si sale o no es de lo último que se mira cada día.
+La ruta de las 10:00 se vende en vuestra web y en Civitatis, y admite reservas hasta la noche de antes. Para saber cuántos kayaks bajar a la playa hay que mirar los dos sitios.
 
-Se nos ocurre algo sencillo: que a las 20:00 la lista se cierre sola con lo que haya entrado por la web y por Civitatis. Si son 6 o más, el monitor recibiría los nombres y las tallas en el móvil; si faltan dos, os llegaría un aviso con tiempo de ofrecerles la de las 12:00.
+Si las dos entraran solas en una misma lista, a las 20:00 el monitor tendría en el móvil los nombres, las tallas y el total, y nadie tendría que copiar nada ni llamarle. Es lo que usa cada día Fun & Tickets, un operador de tours de Madrid: le entran así unas 150 reservas diarias.
 
-La parte de juntar las reservas de varias plataformas ya la tenemos funcionando en Fun & Tickets, un operador de tours de Madrid: entran solas unas 150 al día.
+¿Ahora esa lista se la pasáis por WhatsApp o la mira él en cada plataforma?
 
-¿Hoy eso se resuelve en cinco minutos o toca ir llamando a la gente?
+Asunto: pagar a seis guías freelance
+Hola, Marta:
 
-Con eso os escribimos cómo montaríamos ese cierre de las 20:00 con lo que ya usáis.
+Con seis guías, tres idiomas y privados que se pagan distinto que el tour de grupo, cerrar el mes debe de ser sentarse a repasar servicio por servicio.
+
+¿Lo hacéis en una hoja de cálculo o lo apunta cada guía?
+
+Os lo preguntamos porque en Fun & Tickets, un operador de tours de Madrid, esa cuenta sale ya hecha: cada servicio queda apuntado con su guía y su tarifa, y a fin de mes la liquidación cuadra al céntimo. En vuestro caso, el privado en alemán del sábado se sumaría solo a lo de Jonas.
+
+Si nos contáis cómo lo lleváis, os escribimos por aquí cómo lo montaríamos sin cambiar vuestro motor de reservas.
 
 FORMATO DEL CUERPO, en este orden y con línea en blanco entre bloques:
 «Hola, {nombre}:» si hay responsable, si no «Hola, equipo de {nombre corto de la empresa, sin eslogan}:»
@@ -148,8 +155,8 @@ function datosDe(lead: Lead, ficha: Ficha): string {
 }
 const media = (j: Juicio) => Math.round((j.personal * 0.3 + j.valor * 0.3 + j.respuesta * 0.25 + j.natural * 0.15) * 10) / 10;
 /** El gerente compara los emails en una sola llamada. */
-export async function juzgarEmails(env: Env, lead: Lead, ficha: Ficha, es: Email[]): Promise<(Juicio & { nota: number })[]> {
-  const r = await parse(env, JuiciosSchema, JUEZ, `TU EMPRESA Y LOS HECHOS COMPROBADOS\n${datosDe(lead, ficha)}\n\n${es.map((e, i) => `=== EMAIL ${i + 1} ===\nAsunto: ${e.asunto}\n\n${e.cuerpo}`).join("\n\n")}`, "low", MODEL_LEER);
+export async function juzgarEmails(env: Env, lead: Lead, ficha: Ficha, es: Email[], model = MODEL_LEER): Promise<(Juicio & { nota: number })[]> {
+  const r = await parse(env, JuiciosSchema, JUEZ, `TU EMPRESA Y LOS HECHOS COMPROBADOS\n${datosDe(lead, ficha)}\n\n${es.map((e, i) => `=== EMAIL ${i + 1} ===\nAsunto: ${e.asunto}\n\n${e.cuerpo}`).join("\n\n")}`, "low", model);
   return r.juicios.map((j) => ({ ...j, nota: media(j) }));
 }
 
@@ -163,17 +170,17 @@ export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: 
   const previos = await db<{ cuerpo: string }[]>(env, `lead_mensajes?tipo=eq.primero&canal=eq.email&estado=in.(enviado,borrador)&lead_id=neq.${lead.id}&created_at=gte.2026-12-17&order=created_at.desc&limit=60&select=cuerpo`);
   const usadas = previos.flatMap((p) => frases(p.cuerpo)).map((f) => new Set(plano(f).split(" ")));
   const datos = datosDe(lead, ficha);
-  const user = `${datos}\n\nLO QUE LES HACE DISTINTOS: ${ficha.distinto}\nMOMENTO CON MÁS TRABAJO MANUAL (hipótesis, no afirmar): ${ficha.momento}\nIDEAS (apóyate en las de más impacto, o mejóralas):\n${ficha.ideas.map((i) => `- (impacto ${i.impacto}) ${i.idea} → Ganan: ${i.ganan}`).join("\n")}`;
+  const user = `${datos}\n\nLO QUE LES HACE DISTINTOS: ${ficha.distinto}\nMOMENTO CON MÁS TRABAJO MANUAL (hipótesis, no afirmar): ${ficha.momento}\nIDEAS (usa solo las que se apoyen en algo que ya funciona en Fun & Tickets; mejóralas o piensa otra):\n${ficha.ideas.map((i) => `- (impacto ${i.impacto}) ${i.idea} → Ganan: ${i.ganan}`).join("\n")}`;
   const valorar = (e: Email, j: Juicio) => {
     const mal = malPrimero(e.cuerpo, e.asunto), rep = repetidas(e.cuerpo, usadas);
     const nota = media(j);
     const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && j.personal >= 7.5 && Math.min(j.valor, j.natural) >= 6.5 && j.respuesta >= 6;
     return { e, mal, rep, j, nota, pasa, orden: nota - (mal ? 1 : 0) - j.sin_prueba.length * 0.5 - rep.length * 0.5 };
   };
-  const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 3 versiones, cada una sobre una idea distinta de las de más impacto.`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 3);
+  const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 2 versiones sobre ideas distintas, de las que ya hacemos en Fun & Tickets, y con estructura distinta (no empieces ni cierres igual las dos).`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 2);
   const juicios = await juzgarEmails(env, lead, ficha, versiones);
   let mejor = versiones.flatMap((e, i) => (juicios[i] ? [valorar(e, juicios[i])] : [])).sort((a, b) => Number(b.pasa) - Number(a.pasa) || b.orden - a.orden)[0];
-  for (let i = 0; i < 2 && mejor && !(mejor.pasa && (i > 0 || mejor.nota >= 8)); i++) {   // siempre se pule una vez, salvo que ya sea un 8
+  for (let i = 0; i < 2 && mejor && !(mejor.pasa && (i > 0 || mejor.nota >= 7.5)) && !(i > 0 && mejor.nota < 6.6); i++) {   // se pule una vez, salvo que ya sea un 7,5; la segunda, solo si está cerca
     const { mal, rep, j, e } = mejor;
     const criticas = [mal && `- ${mal}`, ...rep.map((r) => `- Esta frase ya la hemos usado con otra empresa: «${r}»`), ...j.sin_prueba.map((x) => `- Sin prueba: ${x}`), ...j.genericas.map((x) => `- Genérica: ${x}`), `- El gerente dice: ${j.opinion}`].filter(Boolean).join("\n");
     const e2 = await parse(env, EmailSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nESTA ES TU MEJOR VERSIÓN HASTA AHORA:\nAsunto: ${e.asunto}\n${e.cuerpo}\n\nLO QUE FALLA:\n${criticas}\n\nCorrige eso y conserva lo que funciona. Si la crítica pide algo que no sabemos o que rompe las reglas, mandan las reglas.`, "low", MODEL_ESCRIBIR);
