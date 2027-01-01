@@ -41,8 +41,9 @@ const JuicioSchema = z.object({
 });
 type Juicio = z.infer<typeof JuicioSchema>;
 const JuiciosSchema = z.object({ juicios: z.array(JuicioSchema).describe("Uno por email, en el mismo orden en que te los enseñan") });
-/** Por debajo de esto no sale. Calibrado el 01-01-2027 comparando a ciegas 5 emails de diciembre (7,2 de media con este juez) con los nuevos. */
-const NOTA_EMAIL = 7.5;
+/** Por debajo de esto no sale. Con este juez, 7,3 = un 8 en «solo puede ser para esta empresa» y 7 en todo lo demás (media de los de diciembre: 7,3). */
+const NOTA_EMAIL = 7.3;
+export type Intento = { asunto: string; cuerpo: string; nota: number; juicio: Juicio };
 const EmailSchema = z.object({ asunto: z.string(), cuerpo: z.string() });
 type Email = z.infer<typeof EmailSchema>;
 const VersionesSchema = z.object({ versiones: z.array(EmailSchema).describe("Exactamente 2, sobre ideas distintas y con estructura distinta") });
@@ -62,6 +63,7 @@ CÓMO ES UN BUEN EMAIL
 Tiene estos ingredientes, pero NO un orden ni unas fórmulas fijas: decide en cada caso qué va antes y qué se junta en la misma frase.
 - ELLOS primero: una observación concreta y OPERATIVA, de las que solo ve quien se ha leído su web entera. Uno o dos datos suyos, no cuatro. Nunca un elogio, ni «hemos visto vuestra web», ni quiénes somos. Si supones cómo trabajan por dentro, una sola vez en todo el email y dicho con naturalidad; a menudo sobra, porque la escena ya lo cuenta.
 - UNA idea que YA hacemos: elige entre juntar solas las reservas de varios canales, asignar los guías en una app y que cada uno vea sus servicios en el móvil, cuadrar liquidaciones y cobros, o ver todas las reseñas en un panel. Llévala a SU terreno con un caso concreto: su tour, su hora, su canal. Qué entra, qué pasa solo y qué se ahorra quién, en condicional. Nada de asistentes que contestan clientes ni otras cosas que no hemos hecho.
+- La prueba del nombre: tapa el nombre de la empresa y piensa en otro operador de su ciudad. Si el email le valdría igual, no sirve. La complicación que cuentas y la solución tienen que depender de algo que solo pasa en esta empresa (cómo combinan sus productos, cómo cobran cada uno, quién hace qué, sus ciudades, sus idiomas), no solo llevar el nombre de un tour suyo.
 - El ahorro, en palabras de la calle y sin dejarlo a la imaginación: qué copia, qué llamada, qué repaso o qué hoja de cálculo desaparece. Si al acabar el gerente no sabe decir qué se ahorra, está mal escrito.
 - La prueba: que eso mismo ya funciona en Fun & Tickets, un operador de tours de Madrid, con UNA cifra que mida ESA mejora. Tiene que ser la continuación natural de la idea, no un anuncio pegado en medio.
 - UNA pregunta que pueda contestar en diez segundos, sin mirar datos y sin contar intimidades de su negocio (ni cuánto venden ni cuántos presupuestos pierden). Sobre cómo hacen hoy ESA cosa, para que al leerla piense en el rato que se le va.
@@ -166,7 +168,7 @@ function formulas(previos: { cuerpo: string }[]): string {
   return l.length ? `\n\nFÓRMULAS YA USADAS CON OTRAS EMPRESAS (inicio / idea / cierre). Busca otras:\n${l.map((x) => `- ${x}`).join("\n")}` : "";
 }
 
-export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: string): Promise<{ asunto: string; cuerpo: string; calidad: Calidad } | { fallo: string; intento?: unknown }> {
+export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: string, anterior?: Intento): Promise<{ asunto: string; cuerpo: string; calidad: Calidad } | { fallo: string; intento?: Intento }> {
   const previos = await db<{ cuerpo: string }[]>(env, `lead_mensajes?tipo=eq.primero&canal=eq.email&estado=in.(enviado,borrador)&lead_id=neq.${lead.id}&created_at=gte.2026-12-17&order=created_at.desc&limit=60&select=cuerpo`);
   const usadas = previos.flatMap((p) => frases(p.cuerpo)).map((f) => new Set(plano(f).split(" ")));
   const datos = datosDe(lead, ficha);
@@ -174,12 +176,16 @@ export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: 
   const valorar = (e: Email, j: Juicio) => {
     const mal = malPrimero(e.cuerpo, e.asunto), rep = repetidas(e.cuerpo, usadas);
     const nota = media(j);
-    const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && Math.min(j.personal, j.valor, j.respuesta, j.natural) >= 7;
+    const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && j.personal >= 8 && Math.min(j.valor, j.respuesta, j.natural) >= 7;
     return { e, mal, rep, j, nota, pasa, orden: nota - (mal ? 1 : 0) - j.sin_prueba.length * 0.5 - rep.length * 0.5 };
   };
-  const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 2 versiones sobre ideas distintas, de las que ya hacemos en Fun & Tickets, y con estructura distinta (no empieces ni cierres igual las dos).`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 2);
-  const juicios = await juzgarEmails(env, lead, ficha, versiones);
-  let mejor = versiones.flatMap((e, i) => (juicios[i] ? [valorar(e, juicios[i])] : [])).sort((a, b) => Number(b.pasa) - Number(a.pasa) || b.orden - a.orden)[0];
+  const escribir = async () => {
+    const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 2 versiones sobre ideas distintas, de las que ya hacemos en Fun & Tickets, y con estructura distinta (no empieces ni cierres igual las dos).`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 2);
+    const juicios = await juzgarEmails(env, lead, ficha, versiones);
+    return versiones.flatMap((e, i) => (juicios[i] ? [valorar(e, juicios[i])] : [])).sort((a, b) => Number(b.pasa) - Number(a.pasa) || b.orden - a.orden)[0];
+  };
+  // Si ya hubo un intento, se sigue mejorando ese texto: empezar de cero cuesta más del doble
+  let mejor = anterior ? valorar(anterior, anterior.juicio) : await escribir();
   for (let i = 0; i < 2 && mejor && !mejor.pasa && !(i > 0 && mejor.nota < 7); i++) {   // se pule si no llega; la segunda vez, solo si está cerca
     const { mal, rep, j, e } = mejor;
     const criticas = [mal && `- ${mal}`, ...rep.map((r) => `- Esta frase ya la hemos usado con otra empresa: «${r}»`), ...j.sin_prueba.map((x) => `- Sin prueba: ${x}`), ...j.genericas.map((x) => `- Genérica: ${x}`), `- El gerente dice: ${j.opinion}`].filter(Boolean).join("\n");
@@ -191,6 +197,6 @@ export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: 
   }
   if (!mejor) return { fallo: "no se ha podido escribir" };
   const { e, j, nota } = mejor;
-  if (!mejor.pasa) return { fallo: mejor.mal || `se quedó en ${nota} sobre 10: ${(j.sin_prueba[0] || j.opinion).slice(0, 200)}`, intento: { ...e, nota, juicio: j, rep: mejor.rep, mal: mejor.mal } };
+  if (!mejor.pasa) return { fallo: mejor.mal || `se quedó en ${nota} sobre 10: ${(j.sin_prueba[0] || j.opinion).slice(0, 200)}`, intento: { asunto: e.asunto, cuerpo: e.cuerpo, nota, juicio: j } };
   return { asunto: e.asunto.trim(), cuerpo: e.cuerpo.trim(), calidad: { nota, personal: j.personal, valor: j.valor, respuesta: j.respuesta, natural: j.natural, opinion: j.opinion.slice(0, 300), at: new Date().toISOString() } };
 }

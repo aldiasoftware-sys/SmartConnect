@@ -4,7 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { Radar } from "../radar";
-import type { Calidad, Ficha } from "./redactor";
+import type { Calidad, Ficha, Intento } from "./redactor";
 import { z } from "zod";
 import { Env as NlEnv, db } from "./nl";
 
@@ -126,7 +126,7 @@ export type Auditoria = {
   linkedin: string | null; instagram: string | null; tecnologia: string[]; reservas: string[]; chat: string[]; paginas: string[]; error?: string; resenasGoogle?: string[];
   empleo?: { url: string; texto: string } | null;
   pista?: Radar | null; radar?: Radar | null; radar_visto?: string; radar_reev?: string;   // ver lib/radar.ts
-  ficha?: Ficha | null; calidad?: Calidad | null; intentos_email?: number;   // lib/server/redactor.ts
+  ficha?: Ficha | null; calidad?: Calidad | null; intentos_email?: number; intento?: Intento;   // lib/server/redactor.ts
   enfoque?: string;      // qué forma de email se ha probado con ellos (lib/server/aprender.ts)
 };
 

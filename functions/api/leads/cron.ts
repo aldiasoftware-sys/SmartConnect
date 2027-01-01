@@ -25,7 +25,7 @@ import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
 import { type Radar, SENALES, buscarPista, puntos } from "../../../lib/radar";
 import { aprender, guiaDe, leccionesDe, leerAprendizaje } from "../../../lib/server/aprender";
-import { type Ficha, hacerFicha, juzgarEmails, redactarPrimero } from "../../../lib/server/redactor";
+import { type Ficha, type Intento, hacerFicha, juzgarEmails, redactarPrimero } from "../../../lib/server/redactor";
 import { colaDeEnvio } from "../../../lib/server/enVivo";
 import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
@@ -219,7 +219,7 @@ async function probarRedactor(ctx: Ctx) {
   }
   const r = await redactarPrimero(env, lead, ficha, guiaDe(await leerAprendizaje(env))?.texto || "");
   // &vs=1: un juez más exigente compara a ciegas, en orden al azar, el email que se le envió con el nuevo
-  const viejo = q.get("vs") === "1" && (await historial(env, lead.id)).find((x) => x.tipo === "primero" && x.estado === "enviado"), nuevo = "cuerpo" in r ? r : (r.intento as { asunto: string; cuerpo: string } | undefined);
+  const viejo = q.get("vs") === "1" && (await historial(env, lead.id)).find((x) => x.tipo === "primero" && x.estado === "enviado"), nuevo = "cuerpo" in r ? r : r.intento;
   let vs = null;
   if (viejo && nuevo) {
     const par = [{ asunto: viejo.asunto || "", cuerpo: viejo.cuerpo }, { asunto: nuevo.asunto, cuerpo: nuevo.cuerpo }], alReves = Math.random() < 0.5;
@@ -240,9 +240,9 @@ async function redactar(ctx: Ctx) {
   const lead = (await db<Lead[]>(env, `leads?id=eq.${id}&select=*`))[0];
   const previa = (lead.auditoria || {}) as NonNullable<Lead["auditoria"]>, n = Number(previa.intentos_email || 0) + 1;
   await patchLead(env, id, { auditoria: { ...previa, intentos_email: n } });   // antes de empezar: si algo lo tumba, no se atasca aquí
-  const noVale = async (fallo: string, ficha?: Ficha | null) => {
+  const noVale = async (fallo: string, ficha?: Ficha | null, intento?: Intento) => {
     const ultimo = n >= 2;   // dos intentos: el tercero casi nunca sale y cuesta lo mismo
-    await patchLead(env, id, { auditoria: { ...previa, intentos_email: n, ...(ficha ? { ficha } : {}) }, ...(ultimo ? { etapa: "descartado", motivo: `Sin material para un email a la altura: ${fallo}`, proxima_accion: null } : {}) });
+    await patchLead(env, id, { auditoria: { ...previa, intentos_email: n, ...(ficha ? { ficha } : {}), ...(intento ? { intento } : {}) }, ...(ultimo ? { etapa: "descartado", motivo: `Sin material para un email a la altura: ${fallo}`, proxima_accion: null } : {}) });
     if (ultimo) await db(env, `lead_mensajes?lead_id=eq.${id}&estado=eq.borrador`, { method: "PATCH", body: { estado: "descartado", error: "No llegó a la calidad mínima" } });
     return { empresa: lead.empresa, fallo };
   };
@@ -250,14 +250,14 @@ async function redactar(ctx: Ctx) {
     const ficha = previa.ficha || await hacerFicha(env, lead);
     if (!ficha) return await noVale("su web no da datos suficientes");
     const guia = guiaDe(ap);
-    const r = await redactarPrimero(env, lead, ficha, guia?.texto || "");
-    if ("fallo" in r) return await noVale(r.fallo, ficha);
+    const r = await redactarPrimero(env, lead, ficha, guia?.texto || "", previa.intento);
+    if ("fallo" in r) return await noVale(r.fallo, ficha, r.intento);
     // puede haber cambiado mientras se escribía (enviado a mano, descartado…)
     const ahora = (await db<{ etapa: string; ultimo_envio: string | null }[]>(env, `leads?id=eq.${id}&select=etapa,ultimo_envio`))[0];
     if (!ahora || ahora.ultimo_envio || !["cualificado", "pendiente"].includes(ahora.etapa)) return { empresa: lead.empresa, fallo: "ya no está en cola" };
     await db(env, `lead_mensajes?lead_id=eq.${id}&estado=eq.borrador&canal=eq.email&tipo=eq.primero`, { method: "PATCH", body: { estado: "descartado", error: "Sustituido por el email a medida" } });
     await nuevoMensaje(env, { lead_id: id, canal: "email", direccion: "saliente", tipo: "primero", asunto: r.asunto, cuerpo: r.cuerpo, estado: "borrador" });
-    await patchLead(env, id, { contacto_nombre: ficha.responsable, proxima_accion: "El primer email sale solo", auditoria: { ...previa, intentos_email: n, ficha, calidad: r.calidad, ...(guia ? { enfoque: guia.id } : {}) } });
+    await patchLead(env, id, { contacto_nombre: ficha.responsable, proxima_accion: "El primer email sale solo", auditoria: { ...previa, intento: undefined, intentos_email: n, ficha, calidad: r.calidad, ...(guia ? { enfoque: guia.id } : {}) } });
     return { empresa: lead.empresa, nota: r.calidad.nota };
   } catch (e: any) {
     if (!falloIA(e)) throw e;
