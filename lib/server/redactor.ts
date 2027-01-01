@@ -140,6 +140,18 @@ function repetidas(cuerpo: string, usadas: Set<string>[]): string[] {
   return frases(cuerpo).filter((f) => { const a = new Set(plano(f).split(" ")); return usadas.some((b) => { let n = 0; a.forEach((w) => { if (b.has(w)) n++; }); return n / (a.size + b.size - n) > 0.7; }); });
 }
 
+function datosDe(lead: Lead, ficha: Ficha): string {
+  const hechos = ficha.hechos.map((h) => `- [${h.tema}] ${h.dato} («${h.cita}»)`).join("\n");
+  const radar = lead.auditoria?.radar;
+  return `EMPRESA: ${lead.empresa} · ${lead.ciudad || ""} · Google ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas\nMotor de reservas: ${lead.auditoria?.reservas?.join(", ") || "no detectado"}\nResponsable: ${ficha.responsable || "no se sabe"}\n\nHECHOS COMPROBADOS:\n${hechos}${radar && radar.tipo !== "quejas" ? `\n- [momento] ${radar.resumen} («${radar.prueba}»)` : ""}`;
+}
+const media = (j: Juicio) => Math.round((j.personal * 0.3 + j.valor * 0.3 + j.respuesta * 0.25 + j.natural * 0.15) * 10) / 10;
+/** El gerente compara los emails en una sola llamada. */
+export async function juzgarEmails(env: Env, lead: Lead, ficha: Ficha, es: Email[]): Promise<(Juicio & { nota: number })[]> {
+  const r = await parse(env, JuiciosSchema, JUEZ, `TU EMPRESA Y LOS HECHOS COMPROBADOS\n${datosDe(lead, ficha)}\n\n${es.map((e, i) => `=== EMAIL ${i + 1} ===\nAsunto: ${e.asunto}\n\n${e.cuerpo}`).join("\n\n")}`, "low", MODEL_LEER);
+  return r.juicios.map((j) => ({ ...j, nota: media(j) }));
+}
+
 /** Cómo empezaban, presentaban la idea y cerraban los últimos emails: para que no salgan todos con el mismo molde. */
 function formulas(previos: { cuerpo: string }[]): string {
   const l = previos.map((p) => { const b = p.cuerpo.split(/\n{2,}/).slice(1).filter((x) => !FIJAS.test(x)); return [b[0], b[1], b[b.length - 1]].filter(Boolean).map((x) => x.split(" ").slice(0, 9).join(" ") + "…").join(" / "); }).filter(Boolean);
@@ -149,25 +161,22 @@ function formulas(previos: { cuerpo: string }[]): string {
 export async function redactarPrimero(env: Env, lead: Lead, ficha: Ficha, guia: string): Promise<{ asunto: string; cuerpo: string; calidad: Calidad } | { fallo: string; intento?: unknown }> {
   const previos = await db<{ cuerpo: string }[]>(env, `lead_mensajes?tipo=eq.primero&canal=eq.email&estado=in.(enviado,borrador)&lead_id=neq.${lead.id}&created_at=gte.2026-12-17&order=created_at.desc&limit=60&select=cuerpo`);
   const usadas = previos.flatMap((p) => frases(p.cuerpo)).map((f) => new Set(plano(f).split(" ")));
-  const hechos = ficha.hechos.map((h) => `- [${h.tema}] ${h.dato} («${h.cita}»)`).join("\n");
-  const radar = lead.auditoria?.radar;
-  const datos = `EMPRESA: ${lead.empresa} · ${lead.ciudad || ""} · Google ${lead.rating ?? "?"}★ con ${lead.resenas ?? 0} reseñas\nMotor de reservas: ${lead.auditoria?.reservas?.join(", ") || "no detectado"}\nResponsable: ${ficha.responsable || "no se sabe"}\n\nHECHOS COMPROBADOS:\n${hechos}${radar && radar.tipo !== "quejas" ? `\n- [momento] ${radar.resumen} («${radar.prueba}»)` : ""}`;
+  const datos = datosDe(lead, ficha);
   const user = `${datos}\n\nLO QUE LES HACE DISTINTOS: ${ficha.distinto}\nMOMENTO CON MÁS TRABAJO MANUAL (hipótesis, no afirmar): ${ficha.momento}\nIDEAS (apóyate en las de más impacto, o mejóralas):\n${ficha.ideas.map((i) => `- (impacto ${i.impacto}) ${i.idea} → Ganan: ${i.ganan}`).join("\n")}`;
-  const juzgar = async (es: Email[]) => (await parse(env, JuiciosSchema, JUEZ, `TU EMPRESA Y LOS HECHOS COMPROBADOS\n${datos}\n\n${es.map((e, i) => `=== EMAIL ${i + 1} ===\nAsunto: ${e.asunto}\n\n${e.cuerpo}`).join("\n\n")}`, "low", MODEL_LEER)).juicios;
   const valorar = (e: Email, j: Juicio) => {
     const mal = malPrimero(e.cuerpo, e.asunto), rep = repetidas(e.cuerpo, usadas);
-    const nota = Math.round((j.personal * 0.3 + j.valor * 0.3 + j.respuesta * 0.25 + j.natural * 0.15) * 10) / 10;
+    const nota = media(j);
     const pasa = !mal && !rep.length && !j.sin_prueba.length && j.genericas.length <= 1 && nota >= NOTA_EMAIL && Math.min(j.personal, j.valor, j.natural) >= 7 && j.respuesta >= 6;
     return { e, mal, rep, j, nota, pasa, orden: nota - (mal ? 1 : 0) - j.sin_prueba.length * 0.5 - rep.length * 0.5 };
   };
   const versiones = (await parse(env, VersionesSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nEscribe 3 versiones, cada una sobre una idea distinta de las de más impacto.`, "medium", MODEL_ESCRIBIR)).versiones.slice(0, 3);
-  const juicios = await juzgar(versiones);
+  const juicios = await juzgarEmails(env, lead, ficha, versiones);
   let mejor = versiones.flatMap((e, i) => (juicios[i] ? [valorar(e, juicios[i])] : [])).sort((a, b) => Number(b.pasa) - Number(a.pasa) || b.orden - a.orden)[0];
   for (let i = 0; i < 2 && mejor && !(mejor.pasa && (i > 0 || mejor.nota >= 8)); i++) {   // siempre se pule una vez, salvo que ya sea un 8
     const { mal, rep, j, e } = mejor;
     const criticas = [mal && `- ${mal}`, ...rep.map((r) => `- Esta frase ya la hemos usado con otra empresa: «${r}»`), ...j.sin_prueba.map((x) => `- Sin prueba: ${x}`), ...j.genericas.map((x) => `- Genérica: ${x}`), `- El gerente dice: ${j.opinion}`].filter(Boolean).join("\n");
-    const e2 = await parse(env, EmailSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nESTA ES TU MEJOR VERSIÓN HASTA AHORA:\nAsunto: ${e.asunto}\n${e.cuerpo}\n\nLO QUE FALLA:\n${criticas}\n\nCorrige eso y conserva lo que funciona. Si la crítica pide algo que no sabemos o que rompe las reglas, mandan las reglas.`, "medium", MODEL_ESCRIBIR);
-    const [j2] = await juzgar([e2]);
+    const e2 = await parse(env, EmailSchema, `${REDACTOR}\n\n${guia}`, `${user}${formulas(previos.slice(0, 10))}\n\nESTA ES TU MEJOR VERSIÓN HASTA AHORA:\nAsunto: ${e.asunto}\n${e.cuerpo}\n\nLO QUE FALLA:\n${criticas}\n\nCorrige eso y conserva lo que funciona. Si la crítica pide algo que no sabemos o que rompe las reglas, mandan las reglas.`, "low", MODEL_ESCRIBIR);
+    const [j2] = await juzgarEmails(env, lead, ficha, [e2]);
     if (!j2) break;
     const nueva = valorar(e2, j2);
     if (nueva.pasa === mejor.pasa ? nueva.orden >= mejor.orden : nueva.pasa) mejor = nueva;

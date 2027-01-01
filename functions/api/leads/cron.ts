@@ -25,7 +25,7 @@ import { reservasCalendly } from "../../../lib/server/calendly";
 import { ordenarBandeja } from "../../../lib/server/bandeja";
 import { type Radar, SENALES, buscarPista, puntos } from "../../../lib/radar";
 import { aprender, guiaDe, leccionesDe, leerAprendizaje } from "../../../lib/server/aprender";
-import { type Ficha, hacerFicha, redactarPrimero } from "../../../lib/server/redactor";
+import { type Ficha, hacerFicha, juzgarEmails, redactarPrimero } from "../../../lib/server/redactor";
 import { colaDeEnvio } from "../../../lib/server/enVivo";
 import { type Respuesta, revisionDiaria } from "../../../lib/server/diario";
 
@@ -213,6 +213,10 @@ async function probarRedactor(ctx: Ctx) {
   if (!lead) return { fallo: "no existe ese lead" };
   const ficha = (q.get("ficha") !== "nueva" && lead.auditoria?.ficha) || await hacerFicha(env, lead);
   if (!ficha) return { empresa: lead.empresa, fallo: "su web no da datos suficientes", gasto: env.GASTO };
+  if (q.get("juez") === "1") {   // puntúa el email que ya se le envió: sirve para calibrar el listón
+    const m = (await historial(env, lead.id)).find((x) => x.tipo === "primero" && x.estado === "enviado");
+    return { empresa: lead.empresa, antes: lead.auditoria?.calidad, ahora: m ? (await juzgarEmails(env, lead, ficha, [{ asunto: m.asunto || "", cuerpo: m.cuerpo }]))[0] : null, gasto: env.GASTO };
+  }
   const r = await redactarPrimero(env, lead, ficha, guiaDe(await leerAprendizaje(env))?.texto || "");
   return { empresa: lead.empresa, ...r, ficha, gasto: env.GASTO };
 }
